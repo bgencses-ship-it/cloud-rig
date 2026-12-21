@@ -346,9 +346,10 @@ class Plugin:
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
-    async def finish_and_sleep(self) -> dict[str, Any]:
+    async def finish_and_sleep(self, shutdown: bool = False) -> dict[str, Any]:
+        endpoint = "/api/power/finish-and-shutdown" if shutdown else "/api/power/finish-and-sleep"
         def _run() -> dict[str, Any]:
-            _, data = self._authed_request_sync("/api/power/finish-and-sleep", method="POST", body={})
+            _, data = self._authed_request_sync(endpoint, method="POST", body={})
             return data
 
         try:

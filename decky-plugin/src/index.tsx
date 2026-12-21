@@ -80,7 +80,7 @@ const killProcess = callable<[pid: number], { ok: boolean; message?: string; err
 const launchApp = callable<[appKey: string], { ok: boolean; message?: string; error?: string }>("launch_app");
 const selectProfile = callable<[profileId: string], { ok: boolean; error?: string }>("select_profile");
 const smartPlugWake = callable<[], { ok: boolean; message?: string; error?: string }>("smart_plug_wake");
-const finishAndSleep = callable<[], { ok: boolean; message?: string; error?: string }>("finish_and_sleep");
+const finishAndSleep = callable<[shutdown?: boolean], { ok: boolean; message?: string; error?: string }>("finish_and_sleep");
 const setPowerPlan = callable<[plan: string], { ok: boolean; message?: string; error?: string }>("set_power_plan");
 const getApps = callable<[], { ok: boolean; apps: Array<{ name: string; key: string }> }>("get_apps");
 const terminateStream = callable<[], { ok: boolean; message?: string; error?: string }>("terminate_stream");
@@ -326,12 +326,21 @@ function Content() {
               <ButtonItem
                 layout="below"
                 disabled={busy}
-                onClick={() => runDoubleTap("finish-sleep", () => finishAndSleep(), "Oyunlar kapatildi, uyku moduna geciliyor.")}
+                onClick={() => runDoubleTap("finish-sleep", () => finishAndSleep(false), "Oyunlar kapatildi, uyku moduna geciliyor.")}
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: "center" }}>
                   <FaPowerOff />
-                  <span>{armedKey === "finish-sleep" ? "Onayla: Kapat & Uyut" : "Oyun Bitti → Kapat & Uyut"}</span>
+                  <span>{armedKey === "finish-sleep" ? "Onayla: Kapat & Uyut" : "Oyun Bitti → Uyut"}</span>
                 </div>
+              </ButtonItem>
+            </PanelSectionRow>
+            <PanelSectionRow>
+              <ButtonItem
+                layout="below"
+                disabled={busy}
+                onClick={() => runDoubleTap("finish-shutdown", () => finishAndSleep(true), "Oyunlar kapatildi, PC kapatiliyor.")}
+              >
+                <span>{armedKey === "finish-shutdown" ? "Onayla: Kapat & PC Kapat" : "Oyun Bitti → PC Kapat"}</span>
               </ButtonItem>
             </PanelSectionRow>
             <PanelSectionRow>

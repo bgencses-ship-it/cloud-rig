@@ -259,7 +259,8 @@ export async function createApp(options = {}) {
             return sendJson(res, 200, result);
           }
 
-          if (action === 'finish-and-sleep') {
+          if (action === 'finish-and-sleep' || action === 'finish-and-shutdown') {
+            const targetPower = action === 'finish-and-shutdown' ? 'shutdown' : 'sleep';
             const latest = telemetry.getLatest();
             const killable = (latest?.processes || []).filter((p) => !p.protected).slice(0, 4);
             for (const proc of killable) {
@@ -269,11 +270,17 @@ export async function createApp(options = {}) {
                 // ignore if already exited
               }
             }
-            watchdog.addLog('warn', 'Oyun Bitti makrosu: süreçler kapatıldı, 3 saniye içinde uyku moduna geçiliyor.');
+            watchdog.addLog('warn', `Oyun Bitti makrosu: süreçler kapatıldı, 3 saniye içinde ${targetPower === 'shutdown' ? 'kapatılıyor' : 'uyku moduna geçiliyor'}.`);
             setTimeout(() => {
-              platform.executePowerAction('sleep').catch(() => {});
+              platform.executePowerAction(targetPower).catch(() => {});
             }, 2500).unref?.();
-            return sendJson(res, 200, { ok: true, closedCount: killable.length, message: 'Oyunlar kapatıldı, bilgisayar uyku moduna alınıyor.' });
+            return sendJson(res, 200, {
+              ok: true,
+              closedCount: killable.length,
+              message: targetPower === 'shutdown'
+                ? 'Oyunlar kapatıldı, bilgisayar tamamen kapatılıyor.'
+                : 'Oyunlar kapatıldı, bilgisayar uyku moduna alınıyor.'
+            });
           }
 
           const result = await platform.executePowerAction(action);
