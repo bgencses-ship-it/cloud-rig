@@ -23,9 +23,16 @@
     </div>
   </header>
 
+  <nav id="navTabs" class="nav-tabs hidden">
+    <button class="nav-tab active" data-tab="all" type="button">Tümü</button>
+    <button class="nav-tab" data-tab="control" type="button">Kontrol &amp; Priz</button>
+    <button class="nav-tab" data-tab="telemetry" type="button">Performans &amp; Ağ</button>
+    <button class="nav-tab" data-tab="system" type="button">Servisler &amp; Güncelleme</button>
+  </nav>
+
   <main id="dashboard" class="container hidden">
     <!-- Telemetry -->
-    <section class="card span-8">
+    <section class="card span-8" data-section="telemetry">
       <div class="card-header">
         <h2 class="card-title" id="gpuName">NVIDIA GPU</h2>
         <span id="uptimeText" class="muted tabular">Çalışma: --</span>
@@ -67,7 +74,7 @@
     </section>
 
     <!-- Network & Quick Power -->
-    <section class="card span-4">
+    <section class="card span-4" data-section="telemetry">
       <div class="card-header">
         <h2 class="card-title">Ağ &amp; Hızlı Erişim</h2>
       </div>
@@ -96,7 +103,7 @@
     </section>
 
     <!-- Quick Controls -->
-    <section class="card span-6">
+    <section class="card span-6" data-section="control">
       <div class="card-header">
         <h2 class="card-title">Hızlı Kontroller</h2>
       </div>
@@ -116,7 +123,7 @@
     </section>
 
     <!-- Watchdog & Caffeinate -->
-    <section class="card span-6">
+    <section class="card span-6" data-section="control">
       <div class="card-header">
         <h2 class="card-title">Watchdog &amp; İndirme Modu</h2>
         <span id="watchdogCountdown" class="badge tabular">Oto-Uyku Kapalı</span>
@@ -167,7 +174,7 @@
     </section>
 
     <!-- Smart Plug (Tuya / Webhook) — Placed high for iPhone PWA -->
-    <section class="card span-6">
+    <section class="card span-6" data-section="control">
       <div class="card-header">
         <h2 class="card-title">Akıllı Priz (Tuya / Webhook)</h2>
         <span id="smartPlugBadge" class="badge">Kapalı</span>
@@ -206,7 +213,7 @@
     </section>
 
     <!-- Power Plan & Apollo Apps -->
-    <section class="card span-6">
+    <section class="card span-6" data-section="control">
       <div class="card-header">
         <h2 class="card-title">Güç Planı &amp; Hızlı Oyun Başlat</h2>
       </div>
@@ -228,7 +235,7 @@
     </section>
 
     <!-- Steam Deck OLED Profiles -->
-    <section class="card span-12">
+    <section class="card span-12" data-section="telemetry">
       <div class="card-header">
         <h2 class="card-title">Steam Deck OLED Profilleri</h2>
         <span class="muted">Moonlight istemci ayarları rehberi ve aktif profil kaydı</span>
@@ -237,7 +244,7 @@
     </section>
 
     <!-- Services & Processes -->
-    <section class="card span-6">
+    <section class="card span-6" data-section="system">
       <div class="card-header">
         <h2 class="card-title">Servisler &amp; Kurtarma</h2>
       </div>
@@ -261,7 +268,7 @@
     </section>
 
     <!-- Event Log & Self-Update -->
-    <section class="card span-6">
+    <section class="card span-6" data-section="system">
       <div class="card-header">
         <h2 class="card-title">Sistem Günlüğü &amp; Güncelleme</h2>
       </div>

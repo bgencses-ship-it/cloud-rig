@@ -35,6 +35,7 @@ function showLoginOverlay(msg = '') {
   $('loginOverlay').classList.remove('hidden');
   $('offlineOverlay').classList.add('hidden');
   $('dashboard').classList.add('hidden');
+  $('navTabs').classList.add('hidden');
   $('logoutBtn').classList.add('hidden');
   $('loginError').textContent = msg;
   pinBuffer = '';
@@ -69,6 +70,7 @@ async function submitLogin() {
     renderPinDisplay();
     $('loginOverlay').classList.add('hidden');
     $('dashboard').classList.remove('hidden');
+    $('navTabs').classList.remove('hidden');
     $('logoutBtn').classList.remove('hidden');
     await loadInitialState();
     connectSse();
@@ -583,6 +585,7 @@ document.querySelectorAll('[data-plug-action]').forEach((btn) => {
 function showOfflineOverlay() {
   $('loginOverlay').classList.add('hidden');
   $('dashboard').classList.add('hidden');
+  $('navTabs').classList.add('hidden');
   $('offlineOverlay').classList.remove('hidden');
   $('offlineMacText').textContent = localStorage.getItem('rig_mac') || 'F0:2F:74:34:F6:57';
   const cachedWebhook = localStorage.getItem('rig_plug_webhook');
@@ -719,6 +722,16 @@ $('copyLanBtn').addEventListener('click', () => copyText($('lanIpText').textCont
 $('copyTsBtn').addEventListener('click', () => copyText($('tsIpText').textContent, 'Tailscale IP'));
 $('copyMacBtn').addEventListener('click', () => copyText($('macText').textContent, 'MAC Adresi'));
 
+$('navTabs').addEventListener('click', (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  const tab = btn.dataset.tab;
+  $('navTabs').querySelectorAll('.nav-tab').forEach((t) => t.classList.toggle('active', t === btn));
+  document.querySelectorAll('#dashboard [data-section]').forEach((sec) => {
+    sec.classList.toggle('hidden', tab !== 'all' && sec.dataset.section !== tab);
+  });
+});
+
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
@@ -732,6 +745,7 @@ if ('serviceWorker' in navigator) {
       $('loginOverlay').classList.add('hidden');
       $('offlineOverlay').classList.add('hidden');
       $('dashboard').classList.remove('hidden');
+      $('navTabs').classList.remove('hidden');
       $('logoutBtn').classList.remove('hidden');
       await loadInitialState();
       connectSse();
