@@ -101,7 +101,7 @@ function Content() {
     pin: "2312",
     smartPlugWebhook: "",
     tempAlertThreshold: 83,
-    githubRepo: "",
+    githubRepo: "bgencses-ship-it/cloud-rig",
   });
   const [apps, setApps] = useState<Array<{ name: string; key: string }>>([]);
   const [showSettings, setShowSettings] = useState(false);

@@ -126,7 +126,7 @@ function Content() {
         pin: "2312",
         smartPlugWebhook: "",
         tempAlertThreshold: 83,
-        githubRepo: "",
+        githubRepo: "bgencses-ship-it/cloud-rig",
     });
     const [apps, setApps] = SP_REACT.useState([]);
     const [showSettings, setShowSettings] = SP_REACT.useState(false);

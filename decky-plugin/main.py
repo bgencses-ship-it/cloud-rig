@@ -25,7 +25,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "pin": "2312",
     "smartPlugWebhook": "",
     "tempAlertThreshold": 83,
-    "githubRepo": "",
+    "githubRepo": "bgencses-ship-it/cloud-rig",
 }
 
 
