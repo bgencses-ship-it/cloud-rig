@@ -20,7 +20,7 @@ from typing import Any
 
 import decky
 
-PLUGIN_VERSION = "1.4.1"
+PLUGIN_VERSION = "1.4.2"
 
 
 def _ssl_context() -> ssl.SSLContext:
@@ -310,6 +310,30 @@ class Plugin:
             try:
                 source, data = self._authed_request_sync("/api/state", method="GET")
                 snap = data.get("snapshot") or {}
+                remote_sp = data.get("smartPlug") or {}
+                synced_plug = False
+                if remote_sp.get("enabled") and remote_sp.get("mode") == "tuya_cloud":
+                    needs_sync = (
+                        not tuya_configured(self.settings)
+                        or self.settings.get("tuyaDeviceId") != remote_sp.get("tuyaDeviceId")
+                        or self.settings.get("tuyaSwitchCode") != remote_sp.get("tuyaSwitchCode")
+                        or self.settings.get("tuyaRegion") != remote_sp.get("tuyaRegion")
+                    )
+                    if needs_sync:
+                        try:
+                            _, sync_res = self._authed_request_sync("/api/smartplug/sync", method="GET")
+                            full_sp = sync_res.get("smartPlug") or {}
+                            if full_sp.get("tuyaAccessId") and full_sp.get("tuyaAccessSecret") and full_sp.get("tuyaDeviceId"):
+                                self._save_settings_sync({
+                                    "tuyaRegion": full_sp.get("tuyaRegion", "eu"),
+                                    "tuyaAccessId": full_sp.get("tuyaAccessId", ""),
+                                    "tuyaAccessSecret": full_sp.get("tuyaAccessSecret", ""),
+                                    "tuyaDeviceId": full_sp.get("tuyaDeviceId", ""),
+                                    "tuyaSwitchCode": full_sp.get("tuyaSwitchCode", "switch_1"),
+                                })
+                                synced_plug = True
+                        except Exception as sync_exc:
+                            decky.logger.warning(f"SmartPlug auto-sync skipped: {sync_exc}")
                 return {
                     "online": True,
                     "source": source,
@@ -319,7 +343,8 @@ class Plugin:
                     "stream": snap.get("stream") or {},
                     "services": snap.get("services") or {},
                     "watchdog": data.get("watchdog") or {},
-                    "smartPlug": data.get("smartPlug") or {},
+                    "smartPlug": remote_sp,
+                    "syncedPlug": synced_plug,
                     "powerPlan": snap.get("powerPlan", "balanced"),
                     "processes": [p for p in (snap.get("processes") or []) if not p.get("protected")][:15],
                     "error": None,

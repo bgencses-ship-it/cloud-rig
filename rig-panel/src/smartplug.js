@@ -190,8 +190,23 @@ export function createSmartPlugManager({ getConfig, configPath, isMock = false }
     return { ok: true, action, message: `Akilli priz webhook tetiklendi (${action}).` };
   }
 
+  function getFullConfig() {
+    const sp = getConfig().smartPlug || {};
+    return {
+      enabled: Boolean(sp.enabled),
+      mode: sp.mode || 'webhook',
+      webhookUrl: sp.webhookUrl || '',
+      tuyaRegion: sp.tuyaRegion || 'eu',
+      tuyaAccessId: sp.tuyaAccessId || '',
+      tuyaAccessSecret: sp.tuyaAccessSecret || '',
+      tuyaDeviceId: sp.tuyaDeviceId || '',
+      tuyaSwitchCode: sp.tuyaSwitchCode || 'switch_1'
+    };
+  }
+
   return {
     getPublicConfig,
+    getFullConfig,
     updateConfig,
     executeAction
   };

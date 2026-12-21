@@ -342,6 +342,10 @@ export async function createApp(options = {}) {
           return sendJson(res, 200, { ok: true, smartPlug: updated });
         }
 
+        if (method === 'GET' && pathname === '/api/smartplug/sync') {
+          return sendJson(res, 200, { ok: true, smartPlug: smartPlug.getFullConfig() });
+        }
+
         if (method === 'POST' && pathname === '/api/smartplug/action') {
           const body = await readJsonBody(req);
           const result = await smartPlug.executeAction(body?.action);

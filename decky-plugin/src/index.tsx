@@ -11,7 +11,7 @@ import { callable, definePlugin, toaster } from "@decky/api";
 import { CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { FaCloud, FaPowerOff, FaRedo, FaShieldAlt, FaSyncAlt, FaTimes } from "react-icons/fa";
 
-const PLUGIN_VERSION = "1.4.1";
+const PLUGIN_VERSION = "1.4.2";
 
 interface RigSettings {
   lanIp: string;
@@ -79,6 +79,7 @@ interface RigStatus {
     enabled?: boolean;
     mode?: string;
   };
+  syncedPlug?: boolean;
   processes?: Array<{
     pid: number;
     name: string;
@@ -223,6 +224,10 @@ function Content() {
     try {
       const next = await getStatus();
       setStatus(next);
+      if (next.syncedPlug) {
+        getSettings().then(setSettings).catch(() => {});
+        notify("Akıllı Priz", "Tuya ayarları PC'den otomatik senkronize edildi!");
+      }
       const threshold = settings.tempAlertThreshold ?? 83;
       const temp = next?.gpu?.tempC ?? 0;
       const now = Date.now();
