@@ -1,0 +1,17 @@
+{
+  "hostName": "CLOUD-RIG",
+  "port": 8787,
+  "bindAddress": "0.0.0.0",
+  "pin": "2468",
+  "activeProfileId": "deck-oled-native",
+  "watchdog": {
+    "enabled": false,
+    "idleMinutes": 30,
+    "autoHealStreaming": true
+  },
+  "smartPlug": {
+    "enabled": false,
+    "webhookUrl": "",
+    "authHeader": ""
+  }
+}

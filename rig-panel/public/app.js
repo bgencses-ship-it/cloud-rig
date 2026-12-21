@@ -1,0 +1,718 @@
+const $ = (id) => document.getElementById(id);
+
+let pinBuffer = '';
+let eventSource = null;
+let currentState = null;
+let pendingConfirmFn = null;
+let toastTimer = null;
+
+function showToast(message) {
+  const el = $('toast');
+  el.textContent = message;
+  el.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), 3000);
+}
+
+async function apiPost(url, body = {}) {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) {
+    showLoginOverlay('Oturum süresi doldu, tekrar giriş yapın.');
+    throw new Error('Unauthorized');
+  }
+  if (!res.ok) {
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
+  return data;
+}
+
+function showLoginOverlay(msg = '') {
+  $('loginOverlay').classList.remove('hidden');
+  $('offlineOverlay').classList.add('hidden');
+  $('dashboard').classList.add('hidden');
+  $('logoutBtn').classList.add('hidden');
+  $('loginError').textContent = msg;
+  pinBuffer = '';
+  renderPinDisplay();
+  if (eventSource) {
+    eventSource.close();
+    eventSource = null;
+  }
+}
+
+function renderPinDisplay() {
+  $('pinDisplay').textContent = '•'.repeat(pinBuffer.length);
+}
+
+async function submitLogin() {
+  if (!pinBuffer) return;
+  $('loginError').textContent = '';
+  try {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin: pinBuffer })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      $('loginError').textContent = data.error || 'Giriş başarısız.';
+      pinBuffer = '';
+      renderPinDisplay();
+      return;
+    }
+    pinBuffer = '';
+    renderPinDisplay();
+    $('loginOverlay').classList.add('hidden');
+    $('dashboard').classList.remove('hidden');
+    $('logoutBtn').classList.remove('hidden');
+    await loadInitialState();
+    connectSse();
+  } catch {
+    $('loginError').textContent = 'Sunucuya ulaşılamadı.';
+  }
+}
+
+async function loadInitialState() {
+  const res = await fetch('/api/state');
+  if (res.status === 401) {
+    showLoginOverlay();
+    return;
+  }
+  const state = await res.json();
+  renderState(state);
+  loadApolloApps();
+}
+
+async function loadApolloApps() {
+  const grid = $('apolloAppsGrid');
+  if (!grid) return;
+  try {
+    const res = await fetch('/api/apps');
+    if (!res.ok) return;
+    const data = await res.json();
+    grid.innerHTML = '';
+    for (const app of data.apps || []) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn-emerald';
+      btn.textContent = app.name;
+      btn.addEventListener('click', async () => {
+        try {
+          const r = await apiPost('/api/apps/launch', { app: app.key });
+          showToast(r.message);
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+      grid.appendChild(btn);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function connectSse() {
+  if (eventSource) eventSource.close();
+  eventSource = new EventSource('/api/stream');
+  $('sseBadge').textContent = 'Canlı (SSE)';
+  $('sseBadge').className = 'badge ok';
+  $('connDot').classList.remove('offline');
+
+  eventSource.addEventListener('telemetry', (event) => {
+    try {
+      const state = JSON.parse(event.data);
+      renderState(state);
+      $('sseBadge').textContent = 'Canlı (SSE)';
+      $('sseBadge').className = 'badge ok';
+      $('connDot').classList.remove('offline');
+    } catch {
+      // ignore malformed event
+    }
+  });
+
+  eventSource.onerror = () => {
+    $('sseBadge').textContent = 'Yeniden bağlanıyor...';
+    $('sseBadge').className = 'badge warn';
+    $('connDot').classList.add('offline');
+  };
+}
+
+function formatUptime(sec) {
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  return `${h}s ${m}dk`;
+}
+
+function formatCountdown(sec) {
+  if (sec === null || sec === undefined) return 'Oto-Uyku Kapalı';
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `Uykuya: ${m}dk ${String(s).padStart(2, '0')}sn`;
+}
+
+function renderSparkline(history) {
+  const svg = $('sparklineSvg');
+  if (!history || history.length < 2) {
+    svg.innerHTML = '';
+    return;
+  }
+  const w = 300;
+  const h = 64;
+  const pad = 4;
+
+  const toPoints = (vals, maxVal) => vals.map((v, i) => {
+    const x = (i / (vals.length - 1)) * w;
+    const clamped = Math.max(0, Math.min(maxVal, v));
+    const y = h - pad - ((clamped / maxVal) * (h - pad * 2));
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+
+  const tempPts = toPoints(history.map((p) => p.tempC), 100);
+  const loadPts = toPoints(history.map((p) => p.gpuLoadPct), 100);
+
+  svg.innerHTML = `
+    <polyline fill="none" stroke="#22d3ee" stroke-width="2" points="${tempPts}" />
+    <polyline fill="none" stroke="#10b981" stroke-width="2" points="${loadPts}" />
+  `;
+}
+
+function renderState(state) {
+  currentState = state;
+  const { snapshot, history, profiles, watchdog, logs } = state;
+  if (!snapshot) return;
+
+  $('hostTitle').textContent = snapshot.hostName || 'CLOUD-RIG';
+  $('mockBadge').classList.toggle('hidden', !snapshot.mock);
+  $('mockToggleBtn').classList.toggle('hidden', !snapshot.mock);
+
+  if (snapshot.stream?.activeSession) {
+    $('streamBadge').textContent = `Aktif Akış (${snapshot.stream.clientHint || 'Moonlight'})`;
+    $('streamBadge').className = 'badge cyan';
+  } else {
+    $('streamBadge').textContent = 'Akış Boşta';
+    $('streamBadge').className = 'badge';
+  }
+
+  // GPU & CPU
+  const gpu = snapshot.gpu || {};
+  const cpu = snapshot.cpu || {};
+  $('gpuName').textContent = gpu.name || 'NVIDIA GPU';
+  $('uptimeText').textContent = `Çalışma: ${formatUptime(snapshot.uptimeSec || 0)}`;
+  $('gpuTemp').textContent = `${gpu.tempC ?? '--'} °C`;
+  $('gpuPstate').textContent = `P-State: ${gpu.pstate || '--'}`;
+  $('gpuLoad').textContent = `${gpu.loadPct ?? 0}% / ${gpu.encoderPct ?? 0}%`;
+  $('gpuLoadBar').style.width = `${Math.min(100, gpu.loadPct ?? 0)}%`;
+
+  const vramUsedGb = ((gpu.vramUsedMb || 0) / 1024).toFixed(1);
+  const vramTotalGb = ((gpu.vramTotalMb || 0) / 1024).toFixed(1);
+  const vramPct = gpu.vramTotalMb ? Math.round((gpu.vramUsedMb / gpu.vramTotalMb) * 100) : 0;
+  $('vramText').textContent = `${vramUsedGb} / ${vramTotalGb} GB`;
+  $('vramBar').style.width = `${Math.min(100, vramPct)}%`;
+
+  $('powerText').textContent = `${gpu.powerW ?? 0} W`;
+  $('fanText').textContent = `Fan: ${gpu.fanPct ?? 0}% (Limit ${gpu.powerLimitW ?? 0}W)`;
+
+  const ramUsedGb = ((cpu.ramUsedMb || 0) / 1024).toFixed(1);
+  const ramTotalGb = ((cpu.ramTotalMb || 0) / 1024).toFixed(1);
+  $('cpuText').textContent = `${cpu.loadPct ?? 0}%`;
+  $('ramText').textContent = `RAM: ${ramUsedGb} / ${ramTotalGb} GB`;
+
+  renderSparkline(history);
+
+  // Network
+  $('lanIpText').textContent = snapshot.network?.lanIp || 'Bulunamadı';
+  $('tsIpText').textContent = snapshot.network?.tailscaleIp
+    ? `${snapshot.network.tailscaleIp} ${snapshot.network.tailscaleOnline ? '●' : '○'}`
+    : 'Bağlı değil';
+  $('macText').textContent = snapshot.network?.mac || 'Bilinmiyor';
+
+  // Watchdog
+  if (watchdog) {
+    $('idleMinutesSelect').value = String(watchdog.idleMinutes);
+    $('toggleWatchdogBtn').textContent = watchdog.enabled ? 'Açık' : 'Kapalı';
+    $('toggleWatchdogBtn').className = watchdog.enabled ? 'btn-emerald' : '';
+    $('toggleAutoHealBtn').textContent = watchdog.autoHealStreaming ? 'Açık' : 'Kapalı';
+    $('toggleAutoHealBtn').className = watchdog.autoHealStreaming ? 'btn-emerald' : '';
+    if ($('toggleAutoHealTsBtn')) {
+      $('toggleAutoHealTsBtn').textContent = watchdog.autoHealTailscale ? 'Açık' : 'Kapalı';
+      $('toggleAutoHealTsBtn').className = watchdog.autoHealTailscale ? 'btn-emerald' : '';
+    }
+
+    if (watchdog.caffeinate?.active) {
+      $('watchdogCountdown').textContent = 'İndirme Modu Aktif';
+      $('watchdogCountdown').className = 'badge cyan';
+      $('caffeinateStatus').textContent = watchdog.caffeinate.indefinite
+        ? 'Süresiz uyku engelleme aktif'
+        : `Bitiş: ${new Date(watchdog.caffeinate.until).toLocaleTimeString('tr-TR')}`;
+    } else {
+      $('watchdogCountdown').textContent = formatCountdown(watchdog.remainingSec);
+      $('watchdogCountdown').className = watchdog.enabled ? 'badge warn tabular' : 'badge';
+      $('caffeinateStatus').textContent = 'Oyun indirirken uykuyu engeller';
+    }
+
+    const pills = $('caffeinatePills').querySelectorAll('button');
+    pills.forEach((btn) => {
+      const val = btn.dataset.caff;
+      let isActive = false;
+      if (!watchdog.caffeinate?.active && val === 'off') isActive = true;
+      if (watchdog.caffeinate?.active && watchdog.caffeinate.indefinite && val === 'indefinite') isActive = true;
+      btn.classList.toggle('active', isActive);
+    });
+  }
+
+  // Profiles
+  const profilesGrid = $('profilesGrid');
+  profilesGrid.innerHTML = '';
+  for (const p of profiles || []) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `profile-card ${p.active ? 'active' : ''}`;
+    btn.innerHTML = `
+      <div class="profile-title">${p.title} ${p.active ? '✓' : ''}</div>
+      <div class="profile-meta">${p.resolution} @ ${p.refreshHz}Hz • ${p.hdr ? 'HDR' : 'SDR'} • ${p.codecHint}</div>
+      <div class="muted">LAN: ${p.bitrateLanMbps} Mbps • Dış Ağ: ${p.bitrateRemoteMbps} Mbps</div>
+      <div class="muted">${p.notes}</div>
+    `;
+    btn.addEventListener('click', async () => {
+      try {
+        await apiPost(`/api/profiles/${p.id}/select`);
+        showToast(`Profil seçildi: ${p.title}`);
+        await loadInitialState();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+    profilesGrid.appendChild(btn);
+  }
+
+  // Services
+  const svcs = snapshot.services || {};
+  const detectedServerName = svcs.streaming?.serverName && svcs.streaming.serverName !== 'None'
+    ? svcs.streaming.serverName
+    : 'Sunshine';
+  if ($('restartStreamingBtn')) {
+    $('restartStreamingBtn').textContent = `${detectedServerName} Yeniden Başlat`;
+  }
+  if ($('autoHealTitle')) {
+    $('autoHealTitle').textContent = `${detectedServerName} Oto-Kurtarma`;
+  }
+  const svcDefs = [
+    { key: 'streaming', label: detectedServerName, data: svcs.streaming, restartable: true },
+    { key: 'tailscale', label: 'Tailscale', data: svcs.tailscale, restartable: true },
+    { key: 'audio', label: 'Windows Ses', data: svcs.audio, restartable: true },
+    { key: 'openssh', label: 'OpenSSH', data: svcs.openssh, restartable: false }
+  ];
+  const servicesList = $('servicesList');
+  servicesList.innerHTML = '';
+  for (const s of svcDefs) {
+    const running = Boolean(s.data?.running);
+    const installed = Boolean(s.data?.installed);
+    const div = document.createElement('div');
+    div.className = 'service-item';
+    div.innerHTML = `
+      <div>
+        <div><strong>${s.label}</strong></div>
+        <div class="muted">${!installed ? 'Kurulu Değil' : running ? 'Çalışıyor' : 'Durdu'}</div>
+      </div>
+    `;
+    if (s.restartable && installed) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn-sm';
+      btn.textContent = 'Yeniden Başlat';
+      btn.addEventListener('click', async () => {
+        try {
+          const res = await apiPost(`/api/services/${s.key}/restart`);
+          showToast(res.message);
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+      div.appendChild(btn);
+    }
+    servicesList.appendChild(div);
+  }
+
+  // Processes
+  const tbody = $('processesBody');
+  tbody.innerHTML = '';
+  for (const proc of snapshot.processes || []) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${proc.name}</td>
+      <td class="tabular">${proc.pid}</td>
+      <td class="tabular">${proc.ramMb} MB</td>
+      <td></td>
+    `;
+    const killBtn = document.createElement('button');
+    killBtn.type = 'button';
+    killBtn.className = 'btn-sm btn-danger';
+    killBtn.textContent = proc.protected ? 'Korumalı' : 'Sonlandır';
+    killBtn.disabled = proc.protected;
+    killBtn.addEventListener('click', () => {
+      openConfirm(`${proc.name} (PID ${proc.pid}) sürecini sonlandırmak istediğinize emin misiniz?`, async () => {
+        const res = await apiPost(`/api/processes/${proc.pid}/kill`);
+        showToast(res.message);
+      });
+    });
+    tr.lastElementChild.appendChild(killBtn);
+    tbody.appendChild(tr);
+  }
+
+  // Logs
+  const logsList = $('logsList');
+  logsList.innerHTML = '';
+  for (const entry of [...(logs || [])].reverse()) {
+    const item = document.createElement('div');
+    item.className = `log-item ${entry.level || 'info'}`;
+    const time = new Date(entry.ts).toLocaleTimeString('tr-TR');
+    item.textContent = `[${time}] ${entry.message}`;
+    logsList.appendChild(item);
+  }
+
+  // Smart Plug + Offline Cache
+  if (snapshot.powerPlan && $('powerPlanPills')) {
+    $('powerPlanPills').querySelectorAll('button').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.plan === snapshot.powerPlan);
+    });
+  }
+  if (snapshot.network?.mac) {
+    localStorage.setItem('rig_mac', snapshot.network.mac);
+  }
+  const sp = state.smartPlug;
+  if (sp) {
+    if (sp.enabled && sp.mode === 'webhook' && sp.webhookUrl) {
+      localStorage.setItem('rig_plug_webhook', sp.webhookUrl);
+    } else {
+      localStorage.removeItem('rig_plug_webhook');
+    }
+
+    $('smartPlugBadge').textContent = sp.enabled ? `Açık (${sp.mode === 'tuya_cloud' ? 'Tuya' : 'Webhook'})` : 'Kapalı';
+    $('smartPlugBadge').className = sp.enabled ? 'badge ok' : 'badge';
+    $('toggleSmartPlugBtn').textContent = sp.enabled ? 'Açık' : 'Kapalı';
+    $('toggleSmartPlugBtn').className = sp.enabled ? 'btn-emerald' : '';
+
+    if (document.activeElement !== $('smartPlugModeSelect')) {
+      $('smartPlugModeSelect').value = sp.mode || 'webhook';
+    }
+    if (document.activeElement !== $('smartPlugWebhookInput')) {
+      $('smartPlugWebhookInput').value = sp.webhookUrl || '';
+    }
+    if (document.activeElement !== $('tuyaRegionSelect')) {
+      $('tuyaRegionSelect').value = sp.tuyaRegion || 'eu';
+    }
+    if (document.activeElement !== $('tuyaAccessIdInput')) {
+      $('tuyaAccessIdInput').value = sp.tuyaAccessId || '';
+    }
+    if (document.activeElement !== $('tuyaDeviceIdInput')) {
+      $('tuyaDeviceIdInput').value = sp.tuyaDeviceId || '';
+    }
+    $('webhookFields').classList.toggle('hidden', sp.mode === 'tuya_cloud');
+    $('tuyaFields').classList.toggle('hidden', sp.mode !== 'tuya_cloud');
+  }
+}
+
+function openConfirm(message, fn) {
+  $('confirmMessage').textContent = message;
+  pendingConfirmFn = fn;
+  $('confirmOverlay').classList.remove('hidden');
+}
+
+function closeConfirm() {
+  pendingConfirmFn = null;
+  $('confirmOverlay').classList.add('hidden');
+}
+
+// Event bindings
+$('numpad').addEventListener('click', (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  const key = btn.dataset.key;
+  if (key === 'clear') {
+    pinBuffer = pinBuffer.slice(0, -1);
+    renderPinDisplay();
+  } else if (key === 'enter') {
+    submitLogin();
+  } else if (pinBuffer.length < 12) {
+    pinBuffer += key;
+    renderPinDisplay();
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  if ($('loginOverlay').classList.contains('hidden')) return;
+  if (/^\d$/.test(e.key) && pinBuffer.length < 12) {
+    pinBuffer += e.key;
+    renderPinDisplay();
+  } else if (e.key === 'Backspace') {
+    pinBuffer = pinBuffer.slice(0, -1);
+    renderPinDisplay();
+  } else if (e.key === 'Enter') {
+    submitLogin();
+  }
+});
+
+$('logoutBtn').addEventListener('click', async () => {
+  await fetch('/api/auth/logout', { method: 'POST' });
+  showLoginOverlay();
+});
+
+$('confirmCancelBtn').addEventListener('click', closeConfirm);
+$('confirmOkBtn').addEventListener('click', async () => {
+  const fn = pendingConfirmFn;
+  closeConfirm();
+  if (fn) {
+    try {
+      await fn();
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+});
+
+document.querySelectorAll('[data-action]').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    try {
+      const res = await apiPost(`/api/power/${btn.dataset.action}`);
+      showToast(res.message);
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+});
+
+document.querySelectorAll('[data-confirm-action]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    openConfirm(btn.dataset.confirmLabel, async () => {
+      const res = await apiPost(`/api/power/${btn.dataset.confirmAction}`);
+      showToast(res.message);
+    });
+  });
+});
+
+document.querySelectorAll('[data-service]').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    try {
+      const res = await apiPost(`/api/services/${btn.dataset.service}/restart`);
+      showToast(res.message);
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+});
+
+document.querySelectorAll('[data-launch-app]').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    try {
+      const res = await apiPost('/api/apps/launch', { app: btn.dataset.launchApp });
+      showToast(res.message);
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+});
+
+$('smartPlugModeSelect').addEventListener('change', (e) => {
+  const isTuya = e.target.value === 'tuya_cloud';
+  $('webhookFields').classList.toggle('hidden', isTuya);
+  $('tuyaFields').classList.toggle('hidden', !isTuya);
+});
+
+$('toggleSmartPlugBtn').addEventListener('click', async () => {
+  const next = !(currentState?.smartPlug?.enabled);
+  try {
+    await apiPost('/api/smartplug', { enabled: next });
+    await loadInitialState();
+    showToast(next ? 'Akıllı priz etkinleştirildi.' : 'Akıllı priz kapatıldı.');
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+$('saveSmartPlugBtn').addEventListener('click', async () => {
+  try {
+    await apiPost('/api/smartplug', {
+      mode: $('smartPlugModeSelect').value,
+      webhookUrl: $('smartPlugWebhookInput').value.trim(),
+      tuyaRegion: $('tuyaRegionSelect').value,
+      tuyaAccessId: $('tuyaAccessIdInput').value.trim(),
+      tuyaAccessSecret: $('tuyaAccessSecretInput').value.trim(),
+      tuyaDeviceId: $('tuyaDeviceIdInput').value.trim()
+    });
+    $('tuyaAccessSecretInput').value = '';
+    await loadInitialState();
+    showToast('Akıllı priz ayarları kaydedildi.');
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+document.querySelectorAll('[data-plug-action]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const act = btn.dataset.plugAction;
+    const labels = {
+      on: 'Akıllı prizi AÇMAK istiyor musunuz?',
+      off: 'UYARI: Akıllı prizi KAPATMAK PC elektriğini aniden keser. Emin misiniz?',
+      cycle: 'Akıllı prizi 10 saniye kapatıp yeniden açmak (Hard Reset) istiyor musunuz?'
+    };
+    openConfirm(labels[act], async () => {
+      const res = await apiPost('/api/smartplug/action', { action: act });
+      showToast(res.message);
+    });
+  });
+});
+
+function showOfflineOverlay() {
+  $('loginOverlay').classList.add('hidden');
+  $('dashboard').classList.add('hidden');
+  $('offlineOverlay').classList.remove('hidden');
+  $('offlineMacText').textContent = localStorage.getItem('rig_mac') || 'F0:2F:74:34:F6:57';
+  const cachedWebhook = localStorage.getItem('rig_plug_webhook');
+  $('offlinePlugWakeBtn').classList.toggle('hidden', !cachedWebhook);
+}
+
+$('offlineCopyMacBtn').addEventListener('click', () => {
+  copyText($('offlineMacText').textContent, 'MAC Adresi');
+});
+
+$('offlinePlugWakeBtn').addEventListener('click', async () => {
+  const url = localStorage.getItem('rig_plug_webhook');
+  if (!url) return;
+  try {
+    await fetch(url, {
+      method: 'POST',
+      mode: 'no-cors',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'on', source: 'cloud-rig-pwa-offline' })
+    });
+    showToast('Akıllı priz açma sinyali gönderildi. 40 sn içinde tekrar bağlanmayı deneyin.');
+  } catch {
+    showToast('Webhook isteği gönderilemedi.');
+  }
+});
+
+$('offlineRetryBtn').addEventListener('click', () => {
+  window.location.reload();
+});
+
+$('toggleWatchdogBtn').addEventListener('click', async () => {
+  const next = !(currentState?.watchdog?.enabled);
+  try {
+    await apiPost('/api/watchdog', { enabled: next });
+    await loadInitialState();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+$('idleMinutesSelect').addEventListener('change', async (e) => {
+  try {
+    await apiPost('/api/watchdog', { idleMinutes: Number(e.target.value) });
+    await loadInitialState();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+$('toggleAutoHealBtn').addEventListener('click', async () => {
+  const next = !(currentState?.watchdog?.autoHealStreaming);
+  try {
+    await apiPost('/api/watchdog', { autoHealStreaming: next });
+    await loadInitialState();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+$('toggleAutoHealTsBtn').addEventListener('click', async () => {
+  const next = !(currentState?.watchdog?.autoHealTailscale);
+  try {
+    await apiPost('/api/watchdog', { autoHealTailscale: next });
+    await loadInitialState();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+$('terminateStreamBtn').addEventListener('click', () => {
+  openConfirm('Aktif yayın oturumunu kesmek istiyor musunuz?', async () => {
+    const res = await apiPost('/api/stream/terminate');
+    showToast(res.message);
+  });
+});
+
+$('powerPlanPills').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  try {
+    const res = await apiPost('/api/power/plan', { plan: btn.dataset.plan });
+    showToast(res.message);
+    await loadInitialState();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+$('caffeinatePills').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  const val = btn.dataset.caff;
+  try {
+    const payload = val === 'off'
+      ? { mode: 'off' }
+      : val === 'indefinite'
+        ? { mode: 'indefinite' }
+        : { hours: Number(val) };
+    await apiPost('/api/caffeinate', payload);
+    await loadInitialState();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+$('mockToggleBtn').addEventListener('click', async () => {
+  try {
+    const res = await apiPost('/api/mock/toggle-stream');
+    showToast(res.active ? 'Simülasyon akışı başlatıldı.' : 'Simülasyon akışı durduruldu.');
+    await loadInitialState();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+const copyText = (text, label) => {
+  if (!text || text === '--') return;
+  navigator.clipboard?.writeText(text.split(' ')[0]).then(() => showToast(`${label} kopyalandı.`));
+};
+$('copyLanBtn').addEventListener('click', () => copyText($('lanIpText').textContent, 'LAN IP'));
+$('copyTsBtn').addEventListener('click', () => copyText($('tsIpText').textContent, 'Tailscale IP'));
+$('copyMacBtn').addEventListener('click', () => copyText($('macText').textContent, 'MAC Adresi'));
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
+
+// Boot
+(async function init() {
+  try {
+    const res = await fetch('/api/auth/me');
+    const data = await res.json();
+    if (data.authenticated) {
+      $('loginOverlay').classList.add('hidden');
+      $('offlineOverlay').classList.add('hidden');
+      $('dashboard').classList.remove('hidden');
+      $('logoutBtn').classList.remove('hidden');
+      await loadInitialState();
+      connectSse();
+    } else {
+      showLoginOverlay();
+    }
+  } catch {
+    showOfflineOverlay();
+  }
+})();

@@ -1,0 +1,445 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createAuthManager } from './auth.js';
+import { loadConfig } from './config.js';
+import { createPlatformAdapter } from './platform.js';
+import { createProfileManager } from './profiles.js';
+import { createSmartPlugManager } from './smartplug.js';
+import { createTelemetryCollector } from './telemetry.js';
+import { createWatchdog } from './watchdog.js';
+import { sendWakeOnLan } from './wol.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.resolve(__dirname, '../public');
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon'
+};
+
+function sendJson(res, status, data, extraHeaders = {}) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...extraHeaders
+  });
+  res.end(body);
+}
+
+function readJsonBody(req, maxBytes = 64 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(Object.assign(new Error('İstek gövdesi çok büyük.'), { status: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (chunks.length === 0) return resolve({});
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        reject(Object.assign(new Error('Geçersiz JSON formatı.'), { status: 400 }));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function serveStatic(reqPath, res) {
+  let cleanPath = reqPath === '/' ? '/index.html' : reqPath;
+  try {
+    cleanPath = decodeURIComponent(cleanPath);
+  } catch {
+    res.writeHead(400);
+    res.end('Bad Request');
+    return;
+  }
+
+  const targetPath = path.resolve(PUBLIC_DIR, `.${cleanPath}`);
+  if (targetPath !== PUBLIC_DIR && !targetPath.startsWith(`${PUBLIC_DIR}${path.sep}`)) {
+    res.writeHead(403);
+    res.end('Forbidden');
+    return;
+  }
+
+  if (!fs.existsSync(targetPath) || fs.statSync(targetPath).isDirectory()) {
+    res.writeHead(404);
+    res.end('Not Found');
+    return;
+  }
+
+  const ext = path.extname(targetPath).toLowerCase();
+  const mime = MIME_TYPES[ext] || 'application/octet-stream';
+  res.writeHead(200, {
+    'Content-Type': mime,
+    'Cache-Control': ext === '.html' || ext === '.js' ? 'no-cache' : 'public, max-age=3600'
+  });
+  fs.createReadStream(targetPath).pipe(res);
+}
+
+export async function createApp(options = {}) {
+  const isMock = typeof options.mock === 'boolean'
+    ? options.mock
+    : (process.env.RIG_MOCK === '1' || process.argv.includes('--mock') || process.platform !== 'win32');
+
+  const { config, configPath, usedDefaultPin } = loadConfig({
+    configPath: options.configPath,
+    mock: isMock
+  });
+
+  const getConfig = () => config;
+  const auth = createAuthManager(getConfig);
+  const platform = options.platform || createPlatformAdapter({ mock: isMock });
+  const profiles = createProfileManager({ getConfig, configPath });
+  const smartPlug = createSmartPlugManager({ getConfig, configPath, isMock });
+  const telemetry = createTelemetryCollector(platform, {
+    pollIntervalMs: options.pollIntervalMs || 2000
+  });
+
+  const watchdog = createWatchdog({
+    getConfig,
+    configPath,
+    onSleep: async () => {
+      await platform.executePowerAction('sleep');
+    },
+    onRestartStreaming: async () => {
+      await platform.restartService('streaming');
+    },
+    onRestartTailscale: async () => {
+      await platform.restartService('tailscale');
+    }
+  });
+
+  const sseClients = new Set();
+
+  function buildFullState(snapshot, history) {
+    return {
+      snapshot: snapshot || telemetry.getLatest(),
+      history: history || telemetry.getHistory(),
+      profiles: profiles.listProfiles(),
+      activeProfileId: config.activeProfileId,
+      watchdog: watchdog.getState(),
+      smartPlug: smartPlug.getPublicConfig(),
+      logs: watchdog.getLogs()
+    };
+  }
+
+  const unsubscribeTelemetry = telemetry.onUpdate(async ({ snapshot, history }) => {
+    try {
+      await watchdog.evaluate(snapshot);
+    } catch (err) {
+      watchdog.addLog('error', `Watchdog değerlendirme hatası: ${err.message}`);
+    }
+
+    if (sseClients.size === 0) return;
+    const payload = `event: telemetry\ndata: ${JSON.stringify(buildFullState(snapshot, history))}\n\n`;
+    for (const client of sseClients) {
+      if (!client.writableEnded) {
+        client.write(payload);
+      }
+    }
+  });
+
+  // Perform initial telemetry sample before accepting requests
+  await telemetry.sample();
+  telemetry.start();
+
+  const keepAliveTimer = setInterval(() => {
+    for (const client of sseClients) {
+      if (!client.writableEnded) {
+        client.write(': keepalive\n\n');
+      }
+    }
+  }, 15000);
+  keepAliveTimer.unref?.();
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+      const pathname = url.pathname;
+      const method = req.method || 'GET';
+
+      // Public endpoints
+      if (method === 'GET' && pathname === '/api/health') {
+        const latest = telemetry.getLatest();
+        return sendJson(res, 200, {
+          ok: true,
+          mock: platform.isMock,
+          hostName: latest?.hostName || config.hostName,
+          uptimeSec: latest?.uptimeSec || 0,
+          activeStream: Boolean(latest?.stream?.activeSession)
+        });
+      }
+
+      if (method === 'GET' && pathname === '/api/auth/me') {
+        const session = auth.authenticateRequest(req);
+        return sendJson(res, 200, { authenticated: session.authenticated });
+      }
+
+      if (method === 'POST' && pathname === '/api/auth/login') {
+        const body = await readJsonBody(req);
+        const result = auth.handleLogin(req, body?.pin);
+        if (!result.ok) {
+          const headers = result.retryAfterSec ? { 'Retry-After': String(result.retryAfterSec) } : {};
+          return sendJson(res, result.status, { ok: false, error: result.error }, headers);
+        }
+        watchdog.addLog('info', 'Panel oturumu açıldı.');
+        return sendJson(
+          res,
+          200,
+          { ok: true, token: result.token },
+          { 'Set-Cookie': result.cookie }
+        );
+      }
+
+      if (method === 'POST' && pathname === '/api/auth/logout') {
+        return sendJson(res, 200, { ok: true }, { 'Set-Cookie': auth.clearSessionCookie() });
+      }
+
+      // Protected /api/* endpoints
+      if (pathname.startsWith('/api/')) {
+        const session = auth.authenticateRequest(req);
+        if (!session.authenticated) {
+          return sendJson(res, 401, { ok: false, error: 'Oturum gerekli. Lütfen PIN ile giriş yapın.' });
+        }
+
+        if (method === 'GET' && pathname === '/api/state') {
+          return sendJson(res, 200, buildFullState());
+        }
+
+        if (method === 'GET' && pathname === '/api/stream') {
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-cache, no-transform',
+            Connection: 'keep-alive'
+          });
+          sseClients.add(res);
+          const initial = `event: telemetry\ndata: ${JSON.stringify(buildFullState())}\n\n`;
+          res.write(initial);
+
+          req.on('close', () => {
+            sseClients.delete(res);
+          });
+          return;
+        }
+
+        if (method === 'POST' && pathname.startsWith('/api/power/')) {
+          const action = pathname.slice('/api/power/'.length);
+          if (action === 'wol') {
+            const body = await readJsonBody(req);
+            const result = await sendWakeOnLan({
+              mac: body?.mac,
+              broadcast: body?.broadcast || '255.255.255.255',
+              port: body?.port ? Number(body.port) : 9
+            });
+            watchdog.addLog('info', `Wake-on-LAN paketi gönderildi: ${result.mac}`);
+            return sendJson(res, 200, result);
+          }
+
+          if (action === 'plan') {
+            const body = await readJsonBody(req);
+            const result = await platform.setPowerPlan(body?.plan);
+            watchdog.addLog('info', result.message);
+            await telemetry.sample();
+            return sendJson(res, 200, result);
+          }
+
+          if (action === 'finish-and-sleep') {
+            const latest = telemetry.getLatest();
+            const killable = (latest?.processes || []).filter((p) => !p.protected).slice(0, 4);
+            for (const proc of killable) {
+              try {
+                await platform.killProcess(proc.pid);
+              } catch {
+                // ignore if already exited
+              }
+            }
+            watchdog.addLog('warn', 'Oyun Bitti makrosu: süreçler kapatıldı, 3 saniye içinde uyku moduna geçiliyor.');
+            setTimeout(() => {
+              platform.executePowerAction('sleep').catch(() => {});
+            }, 2500).unref?.();
+            return sendJson(res, 200, { ok: true, closedCount: killable.length, message: 'Oyunlar kapatıldı, bilgisayar uyku moduna alınıyor.' });
+          }
+
+          const result = await platform.executePowerAction(action);
+          watchdog.addLog('warn', `Güç işlemi: ${result.message}`);
+          return sendJson(res, 200, result);
+        }
+
+        const serviceMatch = pathname.match(/^\/api\/services\/([a-z]+)\/restart$/);
+        if (method === 'POST' && serviceMatch) {
+          const key = serviceMatch[1];
+          const result = await platform.restartService(key);
+          watchdog.addLog('info', result.message);
+          await telemetry.sample();
+          return sendJson(res, 200, result);
+        }
+
+        const profileMatch = pathname.match(/^\/api\/profiles\/([a-z0-9-]+)\/select$/);
+        if (method === 'POST' && profileMatch) {
+          const profileId = profileMatch[1];
+          const result = profiles.selectProfile(profileId);
+          watchdog.addLog('info', `Profil seçildi: ${result.profile.title}`);
+          return sendJson(res, 200, { ok: true, ...result });
+        }
+
+        if (method === 'POST' && pathname === '/api/watchdog') {
+          const body = await readJsonBody(req);
+          const state = watchdog.updateSettings(body);
+          return sendJson(res, 200, { ok: true, watchdog: state });
+        }
+
+        if (method === 'POST' && pathname === '/api/caffeinate') {
+          const body = await readJsonBody(req);
+          const state = watchdog.setCaffeinate(body);
+          return sendJson(res, 200, { ok: true, watchdog: state });
+        }
+
+        if (method === 'GET' && pathname === '/api/smartplug') {
+          return sendJson(res, 200, { ok: true, smartPlug: smartPlug.getPublicConfig() });
+        }
+
+        if (method === 'POST' && pathname === '/api/smartplug') {
+          const body = await readJsonBody(req);
+          const updated = smartPlug.updateConfig(body);
+          watchdog.addLog('info', `Akıllı priz ayarları güncellendi (${updated.mode}).`);
+          return sendJson(res, 200, { ok: true, smartPlug: updated });
+        }
+
+        if (method === 'POST' && pathname === '/api/smartplug/action') {
+          const body = await readJsonBody(req);
+          const result = await smartPlug.executeAction(body?.action);
+          watchdog.addLog('warn', result.message);
+          return sendJson(res, 200, result);
+        }
+
+        if (method === 'GET' && pathname === '/api/apps') {
+          const apps = await platform.listApolloApps();
+          return sendJson(res, 200, { ok: true, apps });
+        }
+
+        if (method === 'POST' && pathname === '/api/apps/launch') {
+          const body = await readJsonBody(req);
+          const result = await platform.launchApp(body?.app, config.vodkaPath);
+          watchdog.addLog('info', result.message);
+          return sendJson(res, 200, result);
+        }
+
+        if (method === 'POST' && pathname === '/api/stream/terminate') {
+          const result = await platform.terminateStream();
+          watchdog.addLog('warn', result.message);
+          await telemetry.sample();
+          return sendJson(res, 200, result);
+        }
+
+        const killMatch = pathname.match(/^\/api\/processes\/(\d+)\/kill$/);
+        if (method === 'POST' && killMatch) {
+          const pid = Number(killMatch[1]);
+          const result = await platform.killProcess(pid);
+          watchdog.addLog('warn', result.message);
+          await telemetry.sample();
+          return sendJson(res, 200, result);
+        }
+
+        if (method === 'POST' && pathname === '/api/mock/toggle-stream') {
+          if (!platform.isMock || typeof platform.toggleMockStream !== 'function') {
+            return sendJson(res, 404, { ok: false, error: 'Yalnızca simülasyon modunda kullanılabilir.' });
+          }
+          const body = await readJsonBody(req);
+          const active = platform.toggleMockStream(body?.active);
+          watchdog.addLog('info', `Simülasyon akışı ${active ? 'başlatıldı' : 'durduruldu'}.`);
+          await telemetry.sample();
+          return sendJson(res, 200, { ok: true, active });
+        }
+
+        return sendJson(res, 404, { ok: false, error: 'API uç noktası bulunamadı.' });
+      }
+
+      // Static frontend
+      if (method === 'GET' || method === 'HEAD') {
+        return serveStatic(pathname, res);
+      }
+
+      res.writeHead(405);
+      res.end('Method Not Allowed');
+    } catch (err) {
+      const status = err.status || 400;
+      if (!res.headersSent) {
+        sendJson(res, status, { ok: false, error: err.message || 'Sunucu hatası' });
+      }
+    }
+  });
+
+  const listenPort = options.port !== undefined ? options.port : Number(process.env.PORT || config.port || 8787);
+  const listenHost = options.host || config.bindAddress || '0.0.0.0';
+
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(listenPort, listenHost, resolve);
+  });
+
+  const address = server.address();
+  const actualPort = typeof address === 'object' && address ? address.port : listenPort;
+
+  async function close() {
+    clearInterval(keepAliveTimer);
+    telemetry.stop();
+    unsubscribeTelemetry();
+    for (const client of sseClients) {
+      client.end();
+    }
+    sseClients.clear();
+    await new Promise((resolve) => server.close(resolve));
+  }
+
+  return {
+    server,
+    port: actualPort,
+    isMock: platform.isMock,
+    usedDefaultPin,
+    platform,
+    watchdog,
+    close
+  };
+}
+
+const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectRun) {
+  createApp()
+    .then((app) => {
+      const modeLabel = app.isMock ? 'SIMÜLASYON (MOCK)' : 'WINDOWS CANLI';
+      console.log(`\n=== Cloud Rig Panel [${modeLabel}] ===`);
+      console.log(`Adres : http://localhost:${app.port}`);
+      if (app.usedDefaultPin) {
+        console.log('Varsayılan PIN : 2468 (Üretim için RIG_PIN veya config.json ile değiştirin)');
+      }
+      console.log('Durdurmak için Ctrl+C.\n');
+
+      const shutdown = async () => {
+        await app.close();
+        process.exit(0);
+      };
+      process.on('SIGINT', shutdown);
+      process.on('SIGTERM', shutdown);
+    })
+    .catch((err) => {
+      console.error('Sunucu başlatılamadı:', err);
+      process.exit(1);
+    });
+}

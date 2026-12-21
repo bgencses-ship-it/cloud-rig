@@ -1,0 +1,15 @@
+{
+  "name": "cloud-rig-panel",
+  "version": "1.0.0",
+  "description": "Headless Windows 11 + NVIDIA Cloud Gaming Rig kontrol paneli ve watchdog servisi",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "mock": "node src/server.js --mock",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

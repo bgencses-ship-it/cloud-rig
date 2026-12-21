@@ -1,0 +1,16 @@
+{
+  "name": "Cloud Rig Panel",
+  "short_name": "Cloud Rig",
+  "description": "Headless Cloud Gaming Rig Kontrol Paneli",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

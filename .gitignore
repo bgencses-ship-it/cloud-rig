@@ -1,0 +1,9 @@
+.DS_Store
+*/.DS_Store
+node_modules/
+decky-plugin/node_modules/
+decky-plugin/test_main.py
+rig-panel/config.json
+rig-info.txt
+__pycache__/
+*.pyc

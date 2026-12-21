@@ -1,0 +1,10 @@
+{
+  "name": "Cloud Rig",
+  "author": "Safak",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["streaming", "moonlight", "wol", "utility"],
+    "description": "Headless Cloud Gaming Rig (RTX 4060 Ti / Apollo / Sunshine) canli telemetri, Wake-on-LAN, uyku ve kurtarma kontrolu."
+  }
+}
