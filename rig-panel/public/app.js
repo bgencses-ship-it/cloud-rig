@@ -174,8 +174,16 @@ function renderSparkline(history) {
 
   const tempPts = toPoints(history.map((p) => p.tempC), 100);
   const loadPts = toPoints(history.map((p) => p.gpuLoadPct), 100);
+  const areaPts = `0,${h} ${tempPts} ${w},${h}`;
 
   svg.innerHTML = `
+    <defs>
+      <linearGradient id="tempGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.28" />
+        <stop offset="100%" stop-color="#22d3ee" stop-opacity="0.0" />
+      </linearGradient>
+    </defs>
+    <polygon fill="url(#tempGrad)" points="${areaPts}" />
     <polyline fill="none" stroke="#22d3ee" stroke-width="2" points="${tempPts}" />
     <polyline fill="none" stroke="#10b981" stroke-width="2" points="${loadPts}" />
   `;
@@ -204,6 +212,8 @@ function renderState(state) {
   $('gpuName').textContent = gpu.name || 'NVIDIA GPU';
   $('uptimeText').textContent = `Çalışma: ${formatUptime(snapshot.uptimeSec || 0)}`;
   $('gpuTemp').textContent = `${gpu.tempC ?? '--'} °C`;
+  const tempVal = gpu.tempC ?? 0;
+  $('gpuTemp').className = `metric-value tabular ${tempVal >= 80 ? 'temp-hot' : tempVal >= 65 ? 'temp-warm' : 'temp-ok'}`;
   $('gpuPstate').textContent = `P-State: ${gpu.pstate || '--'}`;
   $('gpuLoad').textContent = `${gpu.loadPct ?? 0}% / ${gpu.encoderPct ?? 0}%`;
   $('gpuLoadBar').style.width = `${Math.min(100, gpu.loadPct ?? 0)}%`;
@@ -376,6 +386,9 @@ function renderState(state) {
   }
 
   // Smart Plug + Offline Cache
+  if (state.githubRepo && $('githubRepoInput') && document.activeElement !== $('githubRepoInput')) {
+    $('githubRepoInput').value = state.githubRepo;
+  }
   if (snapshot.powerPlan && $('powerPlanPills')) {
     $('powerPlanPills').querySelectorAll('button').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.plan === snapshot.powerPlan);
@@ -598,6 +611,19 @@ $('offlinePlugWakeBtn').addEventListener('click', async () => {
 
 $('offlineRetryBtn').addEventListener('click', () => {
   window.location.reload();
+});
+
+$('selfUpdateBtn').addEventListener('click', () => {
+  const repo = $('githubRepoInput').value.trim();
+  if (!repo) {
+    showToast('Önce GitHub repo adını girin (ör. kullanici/cloud-rig).');
+    return;
+  }
+  openConfirm(`${repo} reposundan en güncel sürümü indirip paneli yeniden başlatmak istiyor musunuz?`, async () => {
+    const res = await apiPost('/api/system/update', { githubRepo: repo });
+    showToast(res.message);
+    setTimeout(() => window.location.reload(), 4000);
+  });
 });
 
 $('toggleWatchdogBtn').addEventListener('click', async () => {

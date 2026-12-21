@@ -106,6 +106,7 @@ function buildDefaultConfig(mock = false) {
     hostName: mock ? 'CLOUD-RIG-MOCK' : os.hostname(),
     port: 8787,
     bindAddress: '0.0.0.0',
+    githubRepo: '',
     pinHash,
     pinSalt,
     sessionSecret: crypto.randomBytes(32).toString('hex'),

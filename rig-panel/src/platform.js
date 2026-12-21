@@ -228,6 +228,12 @@ function createMockAdapter() {
       streamActive = false;
       return { ok: true, simulated: true, message: 'Aktif yayın oturumu sonlandırıldı (Simülasyon).' };
     },
+    async selfUpdate(githubRepo) {
+      if (!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(String(githubRepo || ''))) {
+        throw new Error('Geçersiz GitHub repo formatı (örnek: kullanici/cloud-rig).');
+      }
+      return { ok: true, simulated: true, message: `${githubRepo} üzerinden güncelleme tamamlandı (Simülasyon).` };
+    },
     async restartService(key) {
       if (!services[key]) {
         throw new Error(`Bilinmeyen servis anahtarı: ${key}`);
@@ -559,6 +565,40 @@ function createWindowsAdapter() {
     },
     async terminateStream() {
       return this.restartService('streaming');
+    },
+    async selfUpdate(githubRepo) {
+      const repo = String(githubRepo || '').trim();
+      if (!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repo)) {
+        throw new Error('Geçersiz GitHub repo formatı (örnek: kullanici/cloud-rig).');
+      }
+      const panelRoot = path.resolve(__dirname, '..');
+      const zipUrl = `https://github.com/${repo}/archive/refs/heads/main.zip`;
+      const psScript = `
+        $ErrorActionPreference = 'Stop'
+        $z = Join-Path $env:TEMP 'CloudRigSelfUpdate.zip'
+        $t = Join-Path $env:TEMP 'CloudRigSelfUpdate'
+        Invoke-WebRequest -Uri '${zipUrl}' -OutFile $z -TimeoutSec 30
+        Remove-Item $t -Recurse -Force -ErrorAction SilentlyContinue
+        Expand-Archive -Path $z -DestinationPath $t -Force
+        $root = Get-ChildItem -Path $t -Directory | Select-Object -First 1
+        Copy-Item (Join-Path $root.FullName 'rig-panel\\src\\*') '${panelRoot.replace(/'/g, "''")}\\src' -Recurse -Force
+        Copy-Item (Join-Path $root.FullName 'rig-panel\\public\\*') '${panelRoot.replace(/'/g, "''")}\\public' -Recurse -Force
+        Remove-Item $z -Force -ErrorAction SilentlyContinue
+        Remove-Item $t -Recurse -Force -ErrorAction SilentlyContinue
+      `;
+      await execFileAsync('powershell.exe', ['-NoProfile', '-Command', psScript], { timeout: 60000 });
+
+      // Restart CloudRigPanel scheduled task in background after returning HTTP response
+      const restartCmd = "Start-Sleep -Seconds 1; Stop-ScheduledTask -TaskName 'CloudRigPanel' -ErrorAction SilentlyContinue; Start-Sleep -Seconds 1; Start-ScheduledTask -TaskName 'CloudRigPanel'";
+      import('node:child_process').then(({ spawn }) => {
+        const child = spawn('powershell.exe', ['-NoProfile', '-Command', restartCmd], {
+          detached: true,
+          stdio: 'ignore'
+        });
+        child.unref();
+      }).catch(() => {});
+
+      return { ok: true, message: 'Panel GitHub üzerinden güncellendi! 3 saniye içinde yeniden başlıyor...' };
     },
     async restartService(key) {
       let targetName = null;

@@ -99,6 +99,23 @@ test('smartplug and app launcher endpoints work in mock mode', async () => {
     assert.equal(finishRes.status, 200);
     const finishData = await finishRes.json();
     assert.equal(finishData.ok, true);
+
+    // Self-update validation & mock execution
+    const badUpd = await fetch(`${baseUrl}/api/system/update`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ githubRepo: 'invalid repo!' })
+    });
+    assert.equal(badUpd.status, 400);
+
+    const goodUpd = await fetch(`${baseUrl}/api/system/update`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ githubRepo: 'safak/cloud-rig' })
+    });
+    assert.equal(goodUpd.status, 200);
+    const updData = await goodUpd.json();
+    assert.equal(updData.ok, true);
   } finally {
     delete process.env.RIG_PIN;
     await app.close();

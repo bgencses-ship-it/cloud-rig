@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cloud-rig-v3';
+const CACHE_NAME = 'cloud-rig-v4';
 const ASSETS = ['/', '/index.html', '/styles.css', '/app.js', '/icon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {

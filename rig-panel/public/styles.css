@@ -21,6 +21,9 @@ html, body {
   margin: 0;
   padding: 0;
   background: var(--bg);
+  background-image:
+    radial-gradient(ellipse 80% 45% at 50% -10%, rgba(34, 211, 238, 0.10), transparent),
+    radial-gradient(ellipse 60% 35% at 90% 10%, rgba(16, 185, 129, 0.06), transparent);
   color: var(--text);
   font-family: var(--font);
   -webkit-font-smoothing: antialiased;
@@ -98,7 +101,13 @@ button:disabled {
   height: 10px;
   border-radius: 50%;
   background: var(--emerald);
-  box-shadow: 0 0 10px var(--emerald);
+  box-shadow: 0 0 12px var(--emerald);
+  animation: pulseDot 2.2s infinite ease-in-out;
+}
+
+@keyframes pulseDot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.6; transform: scale(0.88); }
 }
 
 .brand-dot.offline {
@@ -141,13 +150,15 @@ button:disabled {
 }
 
 .card {
-  background: var(--card);
+  background: linear-gradient(180deg, rgba(15, 20, 30, 0.96) 0%, rgba(9, 12, 18, 0.98) 100%);
   border: 1px solid var(--border);
+  border-top-color: rgba(255, 255, 255, 0.07);
   border-radius: var(--radius);
   padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 12px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
 }
 
 .span-12 { grid-column: span 12; }
@@ -186,11 +197,20 @@ button:disabled {
 }
 
 .metric-box {
-  background: var(--card-elevated);
+  background: rgba(17, 22, 34, 0.85);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 12px;
+  border-radius: 12px;
+  padding: 13px;
+  transition: border-color 0.2s ease;
 }
+
+.metric-box:hover {
+  border-color: rgba(34, 211, 238, 0.28);
+}
+
+.temp-ok { color: var(--emerald); }
+.temp-warm { color: var(--amber); }
+.temp-hot { color: var(--rose); }
 
 .metric-label {
   font-size: 0.76rem;

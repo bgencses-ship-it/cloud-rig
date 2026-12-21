@@ -260,10 +260,14 @@
       </div>
     </section>
 
-    <!-- Event Log -->
+    <!-- Event Log & Self-Update -->
     <section class="card span-6">
       <div class="card-header">
-        <h2 class="card-title">Sistem Günlüğü</h2>
+        <h2 class="card-title">Sistem Günlüğü &amp; Güncelleme</h2>
+      </div>
+      <div class="control-row">
+        <input id="githubRepoInput" class="input-text" style="flex:1;min-width:160px;" type="text" placeholder="GitHub Repo (ör. bgencses/cloud-rig)">
+        <button id="selfUpdateBtn" class="btn-primary btn-sm" type="button">GitHub&apos;dan Güncelle</button>
       </div>
       <div id="logsList" class="log-list"></div>
     </section>

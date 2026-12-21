@@ -3,7 +3,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAuthManager } from './auth.js';
-import { loadConfig } from './config.js';
+import { loadConfig, saveConfig } from './config.js';
 import { createPlatformAdapter } from './platform.js';
 import { createProfileManager } from './profiles.js';
 import { createSmartPlugManager } from './smartplug.js';
@@ -135,6 +135,7 @@ export async function createApp(options = {}) {
       activeProfileId: config.activeProfileId,
       watchdog: watchdog.getState(),
       smartPlug: smartPlug.getPublicConfig(),
+      githubRepo: config.githubRepo || '',
       logs: watchdog.getLogs()
     };
   }
@@ -351,6 +352,18 @@ export async function createApp(options = {}) {
           const result = await platform.terminateStream();
           watchdog.addLog('warn', result.message);
           await telemetry.sample();
+          return sendJson(res, 200, result);
+        }
+
+        if (method === 'POST' && pathname === '/api/system/update') {
+          const body = await readJsonBody(req);
+          const repo = body?.githubRepo ? String(body.githubRepo).trim() : (config.githubRepo || '');
+          if (repo && repo !== config.githubRepo) {
+            config.githubRepo = repo;
+            saveConfig(configPath, config);
+          }
+          const result = await platform.selfUpdate(repo);
+          watchdog.addLog('info', result.message);
           return sendJson(res, 200, result);
         }
 
