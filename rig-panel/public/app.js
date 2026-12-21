@@ -35,7 +35,7 @@ function showLoginOverlay(msg = '') {
   $('loginOverlay').classList.remove('hidden');
   $('offlineOverlay').classList.add('hidden');
   $('dashboard').classList.add('hidden');
-  $('navTabs').classList.add('hidden');
+  $('openUpdateBtn').classList.add('hidden');
   $('logoutBtn').classList.add('hidden');
   $('loginError').textContent = msg;
   pinBuffer = '';
@@ -49,11 +49,20 @@ function showLoginOverlay(msg = '') {
 function showOfflineOverlay() {
   $('loginOverlay').classList.add('hidden');
   $('dashboard').classList.add('hidden');
-  $('navTabs').classList.add('hidden');
+  $('openUpdateBtn').classList.add('hidden');
+  $('logoutBtn').classList.add('hidden');
   $('offlineOverlay').classList.remove('hidden');
   $('offlineMacText').textContent = localStorage.getItem('rig_mac') || 'F0:2F:74:34:F6:57';
   const cachedWebhook = localStorage.getItem('rig_plug_webhook');
   $('offlinePlugWakeBtn').classList.toggle('hidden', !cachedWebhook);
+}
+
+function showDashboard() {
+  $('loginOverlay').classList.add('hidden');
+  $('offlineOverlay').classList.add('hidden');
+  $('dashboard').classList.remove('hidden');
+  $('openUpdateBtn').classList.remove('hidden');
+  $('logoutBtn').classList.remove('hidden');
 }
 
 function renderPinDisplay() {
@@ -78,10 +87,7 @@ async function submitLogin() {
     }
     pinBuffer = '';
     renderPinDisplay();
-    $('loginOverlay').classList.add('hidden');
-    $('dashboard').classList.remove('hidden');
-    $('navTabs').classList.remove('hidden');
-    $('logoutBtn').classList.remove('hidden');
+    showDashboard();
     await loadInitialState();
     connectSse();
   } catch {
@@ -102,16 +108,12 @@ async function loadInitialState() {
 function connectSse() {
   if (eventSource) eventSource.close();
   eventSource = new EventSource('/api/stream');
-  $('sseBadge').textContent = 'Canlı';
-  $('sseBadge').className = 'badge ok';
   $('connDot').classList.remove('offline');
 
   eventSource.addEventListener('telemetry', (event) => {
     try {
       const state = JSON.parse(event.data);
       renderState(state);
-      $('sseBadge').textContent = 'Canlı';
-      $('sseBadge').className = 'badge ok';
       $('connDot').classList.remove('offline');
     } catch {
       // ignore malformed event
@@ -119,9 +121,8 @@ function connectSse() {
   });
 
   eventSource.onerror = () => {
-    $('sseBadge').textContent = 'Bağlanıyor...';
-    $('sseBadge').className = 'badge warn';
     $('connDot').classList.add('offline');
+    $('hostSub').textContent = 'Yeniden bağlanıyor...';
   };
 }
 
@@ -132,19 +133,11 @@ function formatUptime(sec) {
 }
 
 function formatRam(mb) {
-  if (mb >= 1024) return `${(mb / 1024).toFixed(1)} GB`;
-  return `${mb} MB`;
+  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`;
 }
 
 function cleanAppName(name) {
   return String(name || '').replace(/\.exe$/i, '');
-}
-
-function formatCountdown(sec) {
-  if (sec === null || sec === undefined) return 'Oto-Uyku Kapalı';
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return `Uykuya: ${m}dk ${String(s).padStart(2, '0')}sn`;
 }
 
 function renderSparkline(history) {
@@ -154,66 +147,66 @@ function renderSparkline(history) {
     return;
   }
   const w = 300;
-  const h = 58;
+  const h = 62;
   const pad = 4;
 
-  const toPoints = (vals, maxVal) => vals.map((v, i) => {
+  const toPts = (vals, maxVal) => vals.map((v, i) => {
     const x = (i / (vals.length - 1)) * w;
     const clamped = Math.max(0, Math.min(maxVal, v));
     const y = h - pad - ((clamped / maxVal) * (h - pad * 2));
     return `${x.toFixed(1)},${y.toFixed(1)}`;
   }).join(' ');
 
-  const tempPts = toPoints(history.map((p) => p.tempC), 100);
-  const loadPts = toPoints(history.map((p) => p.gpuLoadPct), 100);
+  const tempPts = toPts(history.map((p) => p.tempC), 100);
+  const loadPts = toPts(history.map((p) => p.gpuLoadPct), 100);
   const areaPts = `0,${h} ${tempPts} ${w},${h}`;
 
   svg.innerHTML = `
     <defs>
-      <linearGradient id="tempGrad" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.26" />
-        <stop offset="100%" stop-color="#22d3ee" stop-opacity="0.0" />
+      <linearGradient id="tempFill" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.25" />
+        <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.0" />
       </linearGradient>
     </defs>
-    <polygon fill="url(#tempGrad)" points="${areaPts}" />
-    <polyline fill="none" stroke="#22d3ee" stroke-width="2" points="${tempPts}" />
+    <polygon fill="url(#tempFill)" points="${areaPts}" />
+    <polyline fill="none" stroke="#38bdf8" stroke-width="2" points="${tempPts}" />
     <polyline fill="none" stroke="#10b981" stroke-width="2" points="${loadPts}" />
   `;
 }
 
 function createAppRow(proc) {
   const row = document.createElement('div');
-  row.className = 'row-item';
+  row.className = 'app-row';
 
-  const left = document.createElement('div');
-  left.className = 'row-left';
+  const info = document.createElement('div');
+  info.className = 'app-info';
 
-  const title = document.createElement('span');
-  title.className = 'row-title';
-  title.textContent = cleanAppName(proc.name);
+  const name = document.createElement('span');
+  name.className = 'app-name';
+  name.textContent = cleanAppName(proc.name);
 
-  const sub = document.createElement('span');
-  sub.className = 'muted tabular';
-  sub.textContent = formatRam(proc.ramMb);
+  const ram = document.createElement('span');
+  ram.className = 'app-ram tabular';
+  ram.textContent = formatRam(proc.ramMb);
 
-  left.appendChild(title);
-  left.appendChild(sub);
+  info.appendChild(name);
+  info.appendChild(ram);
 
-  const killBtn = document.createElement('button');
-  killBtn.type = 'button';
-  killBtn.className = 'btn-icon-danger';
-  killBtn.title = `${cleanAppName(proc.name)} Kapat`;
-  killBtn.setAttribute('aria-label', `${cleanAppName(proc.name)} Kapat`);
-  killBtn.textContent = '✕';
-  killBtn.addEventListener('click', () => {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn-x';
+  btn.title = `${cleanAppName(proc.name)} Kapat`;
+  btn.setAttribute('aria-label', `${cleanAppName(proc.name)} Kapat`);
+  btn.textContent = '✕';
+  btn.addEventListener('click', () => {
     openConfirm(`${cleanAppName(proc.name)} uygulamasını kapatmak istediğinize emin misiniz?`, async () => {
       const res = await apiPost(`/api/processes/${proc.pid}/kill`);
       showToast(res.message);
     });
   });
 
-  row.appendChild(left);
-  row.appendChild(killBtn);
+  row.appendChild(info);
+  row.appendChild(btn);
   return row;
 }
 
@@ -223,11 +216,21 @@ function renderAppsModal(procs) {
   container.innerHTML = '';
   const filtered = procs.filter((p) => !query || cleanAppName(p.name).toLowerCase().includes(query));
   if (filtered.length === 0) {
-    container.innerHTML = '<div class="muted" style="text-align:center;padding:14px;">Eşleşen uygulama bulunamadı.</div>';
+    container.innerHTML = '<div class="muted" style="text-align:center;padding:16px;">Eşleşen uygulama yok.</div>';
     return;
   }
-  for (const proc of filtered) {
-    container.appendChild(createAppRow(proc));
+  for (const p of filtered) container.appendChild(createAppRow(p));
+}
+
+function renderLogsModal(logs) {
+  const list = $('logsModalList');
+  list.innerHTML = '';
+  for (const entry of [...(logs || [])].reverse()) {
+    const div = document.createElement('div');
+    div.className = `log-entry ${entry.level || 'info'}`;
+    const time = new Date(entry.ts).toLocaleTimeString('tr-TR');
+    div.textContent = `[${time}] ${entry.message}`;
+    list.appendChild(div);
   }
 }
 
@@ -236,119 +239,131 @@ function renderState(state) {
   const { snapshot, history, watchdog, logs } = state;
   if (!snapshot) return;
 
-  $('hostTitle').textContent = snapshot.hostName || 'CLOUD-RIG';
+  const gpu = snapshot.gpu || {};
+  const cpu = snapshot.cpu || {};
+  const svcs = snapshot.services || {};
+  const detectedServer = svcs.streaming?.serverName && svcs.streaming.serverName !== 'None'
+    ? svcs.streaming.serverName
+    : 'Apollo';
+
+  $('hostTitle').textContent = snapshot.hostName || 'Safak-PC';
+  $('hostSub').textContent = `${gpu.name ? gpu.name.replace('NVIDIA GeForce ', '') : 'GPU'} • ${formatUptime(snapshot.uptimeSec || 0)}`;
   $('mockBadge').classList.toggle('hidden', !snapshot.mock);
   $('mockToggleBtn').classList.toggle('hidden', !snapshot.mock);
 
   if (snapshot.stream?.activeSession) {
     $('streamBadge').textContent = 'Aktif Akış';
-    $('streamBadge').className = 'badge cyan';
+    $('streamBadge').className = 'pill-badge stream';
   } else {
-    $('streamBadge').textContent = 'Boşta';
-    $('streamBadge').className = 'badge';
+    $('streamBadge').textContent = 'Canlı';
+    $('streamBadge').className = 'pill-badge live';
   }
 
-  // GPU & CPU
-  const gpu = snapshot.gpu || {};
-  const cpu = snapshot.cpu || {};
-  $('gpuName').textContent = gpu.name || 'NVIDIA GPU';
-  $('uptimeText').textContent = formatUptime(snapshot.uptimeSec || 0);
-
+  // Hero KPIs
   const tempVal = gpu.tempC ?? 0;
   $('gpuTemp').textContent = `${gpu.tempC ?? '--'} °C`;
-  $('gpuTemp').className = `metric-value tabular ${tempVal >= 80 ? 'temp-hot' : tempVal >= 65 ? 'temp-warm' : 'temp-ok'}`;
-  $('gpuPstate').textContent = `P-State ${gpu.pstate || '--'}`;
+  $('gpuTemp').className = `kpi-val tabular ${tempVal >= 80 ? 'temp-hot' : tempVal >= 65 ? 'temp-warm' : 'temp-ok'}`;
+  $('gpuTempSub').textContent = `Fan %${gpu.fanPct ?? 0} • ${gpu.pstate || '--'}`;
 
-  $('gpuLoad').textContent = `${gpu.loadPct ?? 0}% / ${gpu.encoderPct ?? 0}%`;
+  $('gpuLoad').textContent = `${gpu.loadPct ?? 0}%`;
+  $('nvencSub').textContent = `NVENC ${gpu.encoderPct ?? 0}%`;
   $('gpuLoadBar').style.width = `${Math.min(100, gpu.loadPct ?? 0)}%`;
 
-  const vramUsedGb = ((gpu.vramUsedMb || 0) / 1024).toFixed(1);
-  const vramTotalGb = ((gpu.vramTotalMb || 0) / 1024).toFixed(1);
+  const vramUsed = ((gpu.vramUsedMb || 0) / 1024).toFixed(1);
+  const vramTotal = ((gpu.vramTotalMb || 0) / 1024).toFixed(1);
   const vramPct = gpu.vramTotalMb ? Math.round((gpu.vramUsedMb / gpu.vramTotalMb) * 100) : 0;
-  $('vramText').textContent = `${vramUsedGb} / ${vramTotalGb} GB`;
+  $('vramText').textContent = `${vramUsed} GB`;
+  $('vramSub').textContent = `/ ${vramTotal} GB`;
   $('vramBar').style.width = `${Math.min(100, vramPct)}%`;
 
   $('powerText').textContent = `${gpu.powerW ?? 0} W`;
-  const ramUsedGb = ((cpu.ramUsedMb || 0) / 1024).toFixed(1);
-  $('cpuRamSub').textContent = `CPU ${cpu.loadPct ?? 0}% • RAM ${ramUsedGb} GB`;
-  $('fanText').textContent = `Fan ${gpu.fanPct ?? 0}%`;
+  const ramUsed = ((cpu.ramUsedMb || 0) / 1024).toFixed(1);
+  $('sysSub').textContent = `CPU ${cpu.loadPct ?? 0}% • RAM ${ramUsed} GB`;
+  $('gpuName').textContent = gpu.name || 'NVIDIA GPU';
 
   renderSparkline(history);
 
-  // Network
-  $('lanIpText').textContent = snapshot.network?.lanIp || '--';
-  $('tsIpText').textContent = snapshot.network?.tailscaleIp
-    ? `${snapshot.network.tailscaleIp} ${snapshot.network.tailscaleOnline ? '●' : '○'}`
-    : 'Bağlı değil';
-  $('macText').textContent = snapshot.network?.mac || '--';
-
-  // Watchdog
-  const svcs = snapshot.services || {};
-  const detectedServerName = svcs.streaming?.serverName && svcs.streaming.serverName !== 'None'
-    ? svcs.streaming.serverName
-    : 'Apollo';
-  if ($('restartStreamingBtn')) {
-    $('restartStreamingBtn').textContent = `${detectedServerName} Yenile`;
-  }
-
-  if (watchdog) {
-    $('idleMinutesSelect').value = String(watchdog.idleMinutes);
-    $('toggleWatchdogBtn').textContent = watchdog.enabled ? 'Açık' : 'Kapalı';
-    $('toggleWatchdogBtn').className = watchdog.enabled ? 'btn-sm btn-emerald' : 'btn-sm';
-
-    $('toggleAutoHealBtn').textContent = detectedServerName;
-    $('toggleAutoHealBtn').classList.toggle('active', Boolean(watchdog.autoHealStreaming));
-
-    $('toggleAutoHealTsBtn').textContent = 'Tailscale';
-    $('toggleAutoHealTsBtn').classList.toggle('active', Boolean(watchdog.autoHealTailscale));
-
-    if (watchdog.caffeinate?.active) {
-      $('watchdogCountdown').textContent = 'İndirme Modu';
-      $('watchdogCountdown').className = 'badge cyan';
-      $('caffeinateStatus').textContent = watchdog.caffeinate.indefinite
-        ? 'Süresiz açık'
-        : `Bitiş: ${new Date(watchdog.caffeinate.until).toLocaleTimeString('tr-TR')}`;
-    } else {
-      $('watchdogCountdown').textContent = formatCountdown(watchdog.remainingSec);
-      $('watchdogCountdown').className = watchdog.enabled ? 'badge warn tabular' : 'badge';
-      $('caffeinateStatus').textContent = 'Uykuyu engeller';
-    }
-
-    $('caffeinatePills').querySelectorAll('button').forEach((btn) => {
-      const val = btn.dataset.caff;
-      let active = false;
-      if (!watchdog.caffeinate?.active && val === 'off') active = true;
-      if (watchdog.caffeinate?.active && watchdog.caffeinate.indefinite && val === 'indefinite') active = true;
-      if (watchdog.caffeinate?.active && !watchdog.caffeinate.indefinite && val === '2') active = true;
-      btn.classList.toggle('active', active);
+  // Power Plan segmented control
+  if (snapshot.powerPlan) {
+    $('powerPlanBar').querySelectorAll('button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.plan === snapshot.powerPlan);
     });
   }
 
-  // Services (compact 2x2)
+  // Automation / Watchdog
+  $('healStreamLabel').textContent = detectedServer;
+  if (watchdog) {
+    $('toggleWatchdogSwitch').classList.toggle('on', Boolean(watchdog.enabled));
+    $('toggleAutoHealSwitch').classList.toggle('on', Boolean(watchdog.autoHealStreaming));
+    $('toggleAutoHealTsSwitch').classList.toggle('on', Boolean(watchdog.autoHealTailscale));
+
+    $('idleMinutesBar').querySelectorAll('button').forEach((b) => {
+      b.classList.toggle('active', Number(b.dataset.mins) === Number(watchdog.idleMinutes));
+    });
+
+    if (watchdog.caffeinate?.active) {
+      $('watchdogBadge').textContent = 'İndirme Modu';
+      $('watchdogBadge').className = 'pill-badge stream';
+      $('caffeinateSub').textContent = watchdog.caffeinate.indefinite
+        ? 'Süresiz açık'
+        : `Bitiş ${new Date(watchdog.caffeinate.until).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}`;
+    } else if (watchdog.enabled && watchdog.remainingSec !== null) {
+      const m = Math.floor(watchdog.remainingSec / 60);
+      $('watchdogBadge').textContent = `Uykuya ${m} dk`;
+      $('watchdogBadge').className = 'pill-badge warn tabular';
+      $('caffeinateSub').textContent = 'Kapalı';
+    } else {
+      $('watchdogBadge').textContent = 'Oto-Uyku Kapalı';
+      $('watchdogBadge').className = 'pill-badge';
+      $('caffeinateSub').textContent = 'Kapalı';
+    }
+
+    const activeCaff = !watchdog.caffeinate?.active
+      ? 'off'
+      : watchdog.caffeinate.indefinite
+        ? 'indefinite'
+        : String(Math.max(1, Math.min(4, Math.round((watchdog.caffeinate.until - Date.now()) / 3600000))) || '2');
+
+    $('caffeinateBar').querySelectorAll('button').forEach((b) => {
+      const v = b.dataset.caff;
+      const isMatch = v === activeCaff || (activeCaff === '3' && v === '4');
+      b.classList.toggle('active', isMatch);
+    });
+  }
+
+  // Task Manager (Top 5 clean rows — zero scroll)
+  const userProcs = (snapshot.processes || []).filter((p) => !p.protected);
+  $('openAllAppsBtn').textContent = `Tümünü Gör (${userProcs.length})`;
+  const appsList = $('appsList');
+  appsList.innerHTML = '';
+  for (const p of userProcs.slice(0, 5)) {
+    appsList.appendChild(createAppRow(p));
+  }
+  if (!$('appsModal').classList.contains('hidden')) {
+    renderAppsModal(userProcs);
+  }
+
+  // Services (2x2 clean tiles with ↻ button)
   const svcDefs = [
-    { key: 'streaming', label: detectedServerName, data: svcs.streaming, restartable: true },
+    { key: 'streaming', label: detectedServer, data: svcs.streaming, restartable: true },
     { key: 'tailscale', label: 'Tailscale', data: svcs.tailscale, restartable: true },
     { key: 'audio', label: 'Ses', data: svcs.audio, restartable: true },
     { key: 'openssh', label: 'OpenSSH', data: svcs.openssh, restartable: false }
   ];
-  const servicesList = $('servicesList');
-  servicesList.innerHTML = '';
+  const svcGrid = $('servicesGrid');
+  svcGrid.innerHTML = '';
   for (const s of svcDefs) {
     const running = Boolean(s.data?.running);
     const installed = Boolean(s.data?.installed);
-    const item = document.createElement('div');
-    item.className = 'row-item';
-    item.innerHTML = `
-      <div class="row-left">
-        <span class="row-title"><span class="svc-dot ${running ? '' : 'down'}"></span>${s.label}</span>
-        <span class="muted">${!installed ? 'Yok' : running ? 'Aktif' : 'Durdu'}</span>
-      </div>
-    `;
+    const tile = document.createElement('div');
+    tile.className = 'svc-tile';
+    tile.innerHTML = `<span class="svc-name"><span class="dot ${running ? '' : 'down'}"></span>${s.label}</span>`;
     if (s.restartable && installed) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'btn-sm btn-ghost';
-      btn.textContent = 'Yenile';
+      btn.className = 'btn-icon';
+      btn.title = `${s.label} Yeniden Başlat`;
+      btn.textContent = '↻';
       btn.addEventListener('click', async () => {
         try {
           const res = await apiPost(`/api/services/${s.key}/restart`);
@@ -357,46 +372,18 @@ function renderState(state) {
           showToast(err.message);
         }
       });
-      item.appendChild(btn);
+      tile.appendChild(btn);
     }
-    servicesList.appendChild(item);
+    svcGrid.appendChild(tile);
   }
 
-  // Task Manager (Zero Scroll: Top 6 + Full Searchable Modal)
-  const userProcs = (snapshot.processes || []).filter((p) => !p.protected);
-  $('openAllAppsBtn').textContent = `Tümünü Gör (${userProcs.length})`;
-  const appsGrid = $('appsGrid');
-  appsGrid.innerHTML = '';
-  for (const proc of userProcs.slice(0, 6)) {
-    appsGrid.appendChild(createAppRow(proc));
-  }
-  if (!$('appsModalOverlay').classList.contains('hidden')) {
-    renderAppsModal(userProcs);
-  }
+  // Network pills
+  $('lanIpText').textContent = snapshot.network?.lanIp || '--';
+  $('tsIpText').textContent = snapshot.network?.tailscaleIp || 'Bağlı değil';
+  $('macText').textContent = snapshot.network?.mac || '--';
+  if (snapshot.network?.mac) localStorage.setItem('rig_mac', snapshot.network.mac);
 
-  // Recent 4 Logs (Zero Inner Scroll)
-  const logsList = $('logsList');
-  logsList.innerHTML = '';
-  for (const entry of [...(logs || [])].reverse().slice(0, 4)) {
-    const item = document.createElement('div');
-    item.className = `log-item ${entry.level || 'info'}`;
-    const time = new Date(entry.ts).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
-    item.textContent = `[${time}] ${entry.message}`;
-    logsList.appendChild(item);
-  }
-
-  // Power Plan, GitHub Repo & Smart Plug
-  if (state.githubRepo && document.activeElement !== $('githubRepoInput')) {
-    $('githubRepoInput').value = state.githubRepo;
-  }
-  if (snapshot.powerPlan) {
-    $('powerPlanPills').querySelectorAll('button').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.plan === snapshot.powerPlan);
-    });
-  }
-  if (snapshot.network?.mac) {
-    localStorage.setItem('rig_mac', snapshot.network.mac);
-  }
+  // Smart Plug state
   const sp = state.smartPlug;
   if (sp) {
     if (sp.enabled && sp.mode === 'webhook' && sp.webhookUrl) {
@@ -405,9 +392,8 @@ function renderState(state) {
       localStorage.removeItem('rig_plug_webhook');
     }
     $('smartPlugBadge').textContent = sp.enabled ? (sp.mode === 'tuya_cloud' ? 'Tuya' : 'Webhook') : 'Kapalı';
-    $('smartPlugBadge').className = sp.enabled ? 'badge ok' : 'badge';
-    $('toggleSmartPlugBtn').textContent = sp.enabled ? 'Açık' : 'Kapalı';
-    $('toggleSmartPlugBtn').className = sp.enabled ? 'btn-sm btn-emerald' : 'btn-sm';
+    $('smartPlugBadge').className = sp.enabled ? 'pill-badge live' : 'pill-badge';
+    $('toggleSmartPlugSwitch').classList.toggle('on', Boolean(sp.enabled));
 
     if (document.activeElement !== $('smartPlugModeSelect')) $('smartPlugModeSelect').value = sp.mode || 'webhook';
     if (document.activeElement !== $('smartPlugWebhookInput')) $('smartPlugWebhookInput').value = sp.webhookUrl || '';
@@ -416,6 +402,19 @@ function renderState(state) {
     if (document.activeElement !== $('tuyaDeviceIdInput')) $('tuyaDeviceIdInput').value = sp.tuyaDeviceId || '';
     $('webhookFields').classList.toggle('hidden', sp.mode === 'tuya_cloud');
     $('tuyaFields').classList.toggle('hidden', sp.mode !== 'tuya_cloud');
+  }
+
+  // GitHub Repo & Latest Log
+  if (state.githubRepo && document.activeElement !== $('githubRepoInput')) {
+    $('githubRepoInput').value = state.githubRepo;
+  }
+  const latest = (logs || [])[logs.length - 1];
+  if (latest) {
+    const t = new Date(latest.ts).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+    $('latestLogText').textContent = `[${t}] ${latest.message}`;
+  }
+  if (!$('logsModal').classList.contains('hidden')) {
+    renderLogsModal(logs);
   }
 }
 
@@ -430,18 +429,18 @@ function closeConfirm() {
   $('confirmOverlay').classList.add('hidden');
 }
 
-// Event Listeners
+// Event bindings
 $('numpad').addEventListener('click', (e) => {
   const btn = e.target.closest('button');
   if (!btn) return;
-  const key = btn.dataset.key;
-  if (key === 'clear') {
+  const k = btn.dataset.key;
+  if (k === 'clear') {
     pinBuffer = pinBuffer.slice(0, -1);
     renderPinDisplay();
-  } else if (key === 'enter') {
+  } else if (k === 'enter') {
     submitLogin();
   } else if (pinBuffer.length < 12) {
-    pinBuffer += key;
+    pinBuffer += k;
     renderPinDisplay();
   }
 });
@@ -458,7 +457,10 @@ document.addEventListener('keydown', (e) => {
       submitLogin();
     }
   } else if (e.key === 'Escape') {
-    $('appsModalOverlay').classList.add('hidden');
+    $('appsModal').classList.add('hidden');
+    $('plugModal').classList.add('hidden');
+    $('updateModal').classList.add('hidden');
+    $('logsModal').classList.add('hidden');
     closeConfirm();
   }
 });
@@ -473,34 +475,11 @@ $('confirmOkBtn').addEventListener('click', async () => {
   const fn = pendingConfirmFn;
   closeConfirm();
   if (fn) {
-    try {
-      await fn();
-    } catch (err) {
-      showToast(err.message);
-    }
+    try { await fn(); } catch (err) { showToast(err.message); }
   }
 });
 
-$('openAllAppsBtn').addEventListener('click', () => {
-  $('appsSearchInput').value = '';
-  const userProcs = (currentState?.snapshot?.processes || []).filter((p) => !p.protected);
-  renderAppsModal(userProcs);
-  $('appsModalOverlay').classList.remove('hidden');
-});
-
-$('closeAppsModalBtn').addEventListener('click', () => {
-  $('appsModalOverlay').classList.add('hidden');
-});
-
-$('appsSearchInput').addEventListener('input', () => {
-  const userProcs = (currentState?.snapshot?.processes || []).filter((p) => !p.protected);
-  renderAppsModal(userProcs);
-});
-
-$('togglePlugConfigBtn').addEventListener('click', () => {
-  $('smartPlugConfigPanel').classList.toggle('hidden');
-});
-
+// Quick Actions
 document.querySelectorAll('[data-action]').forEach((btn) => {
   btn.addEventListener('click', async () => {
     try {
@@ -521,28 +500,6 @@ document.querySelectorAll('[data-confirm-action]').forEach((btn) => {
   });
 });
 
-document.querySelectorAll('[data-service]').forEach((btn) => {
-  btn.addEventListener('click', async () => {
-    try {
-      const res = await apiPost(`/api/services/${btn.dataset.service}/restart`);
-      showToast(res.message);
-    } catch (err) {
-      showToast(err.message);
-    }
-  });
-});
-
-document.querySelectorAll('[data-launch-app]').forEach((btn) => {
-  btn.addEventListener('click', async () => {
-    try {
-      const res = await apiPost('/api/apps/launch', { app: btn.dataset.launchApp });
-      showToast(res.message);
-    } catch (err) {
-      showToast(err.message);
-    }
-  });
-});
-
 $('terminateStreamBtn').addEventListener('click', () => {
   openConfirm('Aktif yayın oturumunu kesmek istiyor musunuz?', async () => {
     const res = await apiPost('/api/stream/terminate');
@@ -550,7 +507,7 @@ $('terminateStreamBtn').addEventListener('click', () => {
   });
 });
 
-$('powerPlanPills').addEventListener('click', async (e) => {
+$('powerPlanBar').addEventListener('click', async (e) => {
   const btn = e.target.closest('button');
   if (!btn) return;
   try {
@@ -562,77 +519,83 @@ $('powerPlanPills').addEventListener('click', async (e) => {
   }
 });
 
-$('toggleWatchdogBtn').addEventListener('click', async () => {
-  const next = !(currentState?.watchdog?.enabled);
+// Watchdog & Automation
+$('toggleWatchdogSwitch').addEventListener('click', async () => {
   try {
-    await apiPost('/api/watchdog', { enabled: next });
+    await apiPost('/api/watchdog', { enabled: !(currentState?.watchdog?.enabled) });
     await loadInitialState();
-  } catch (err) {
-    showToast(err.message);
-  }
+  } catch (err) { showToast(err.message); }
 });
 
-$('idleMinutesSelect').addEventListener('change', async (e) => {
-  try {
-    await apiPost('/api/watchdog', { idleMinutes: Number(e.target.value) });
-    await loadInitialState();
-  } catch (err) {
-    showToast(err.message);
-  }
-});
-
-$('toggleAutoHealBtn').addEventListener('click', async () => {
-  const next = !(currentState?.watchdog?.autoHealStreaming);
-  try {
-    await apiPost('/api/watchdog', { autoHealStreaming: next });
-    await loadInitialState();
-  } catch (err) {
-    showToast(err.message);
-  }
-});
-
-$('toggleAutoHealTsBtn').addEventListener('click', async () => {
-  const next = !(currentState?.watchdog?.autoHealTailscale);
-  try {
-    await apiPost('/api/watchdog', { autoHealTailscale: next });
-    await loadInitialState();
-  } catch (err) {
-    showToast(err.message);
-  }
-});
-
-$('caffeinatePills').addEventListener('click', async (e) => {
+$('idleMinutesBar').addEventListener('click', async (e) => {
   const btn = e.target.closest('button');
   if (!btn) return;
-  const val = btn.dataset.caff;
   try {
-    const payload = val === 'off'
-      ? { mode: 'off' }
-      : val === 'indefinite'
-        ? { mode: 'indefinite' }
-        : { hours: Number(val) };
-    await apiPost('/api/caffeinate', payload);
+    await apiPost('/api/watchdog', { idleMinutes: Number(btn.dataset.mins) });
     await loadInitialState();
-  } catch (err) {
-    showToast(err.message);
-  }
+  } catch (err) { showToast(err.message); }
 });
 
+$('caffeinateBar').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  const v = btn.dataset.caff;
+  try {
+    const payload = v === 'off' ? { mode: 'off' } : v === 'indefinite' ? { mode: 'indefinite' } : { hours: Number(v) };
+    await apiPost('/api/caffeinate', payload);
+    await loadInitialState();
+  } catch (err) { showToast(err.message); }
+});
+
+$('toggleAutoHealSwitch').addEventListener('click', async () => {
+  try {
+    await apiPost('/api/watchdog', { autoHealStreaming: !(currentState?.watchdog?.autoHealStreaming) });
+    await loadInitialState();
+  } catch (err) { showToast(err.message); }
+});
+
+$('toggleAutoHealTsSwitch').addEventListener('click', async () => {
+  try {
+    await apiPost('/api/watchdog', { autoHealTailscale: !(currentState?.watchdog?.autoHealTailscale) });
+    await loadInitialState();
+  } catch (err) { showToast(err.message); }
+});
+
+// Modals
+$('openAllAppsBtn').addEventListener('click', () => {
+  $('appsSearchInput').value = '';
+  renderAppsModal((currentState?.snapshot?.processes || []).filter((p) => !p.protected));
+  $('appsModal').classList.remove('hidden');
+});
+$('closeAppsModalBtn').addEventListener('click', () => $('appsModal').classList.add('hidden'));
+$('appsSearchInput').addEventListener('input', () => {
+  renderAppsModal((currentState?.snapshot?.processes || []).filter((p) => !p.protected));
+});
+
+$('openPlugSettingsBtn').addEventListener('click', () => $('plugModal').classList.remove('hidden'));
+$('closePlugModalBtn').addEventListener('click', () => $('plugModal').classList.add('hidden'));
+
+$('openUpdateBtn').addEventListener('click', () => $('updateModal').classList.remove('hidden'));
+$('closeUpdateModalBtn').addEventListener('click', () => $('updateModal').classList.add('hidden'));
+
+$('openLogsBtn').addEventListener('click', () => {
+  renderLogsModal(currentState?.logs || []);
+  $('logsModal').classList.remove('hidden');
+});
+$('closeLogsModalBtn').addEventListener('click', () => $('logsModal').classList.add('hidden'));
+
+// Smart Plug Actions & Config
 $('smartPlugModeSelect').addEventListener('change', (e) => {
   const isTuya = e.target.value === 'tuya_cloud';
   $('webhookFields').classList.toggle('hidden', isTuya);
   $('tuyaFields').classList.toggle('hidden', !isTuya);
 });
 
-$('toggleSmartPlugBtn').addEventListener('click', async () => {
-  const next = !(currentState?.smartPlug?.enabled);
+$('toggleSmartPlugSwitch').addEventListener('click', async () => {
   try {
-    await apiPost('/api/smartplug', { enabled: next });
+    await apiPost('/api/smartplug', { enabled: !(currentState?.smartPlug?.enabled) });
     await loadInitialState();
-    showToast(next ? 'Akıllı priz açıldı.' : 'Akıllı priz kapatıldı.');
-  } catch (err) {
-    showToast(err.message);
-  }
+  } catch (err) { showToast(err.message); }
 });
 
 $('saveSmartPlugBtn').addEventListener('click', async () => {
@@ -646,12 +609,10 @@ $('saveSmartPlugBtn').addEventListener('click', async () => {
       tuyaDeviceId: $('tuyaDeviceIdInput').value.trim()
     });
     $('tuyaAccessSecretInput').value = '';
-    $('smartPlugConfigPanel').classList.add('hidden');
+    $('plugModal').classList.add('hidden');
     await loadInitialState();
     showToast('Akıllı priz ayarları kaydedildi.');
-  } catch (err) {
-    showToast(err.message);
-  }
+  } catch (err) { showToast(err.message); }
 });
 
 document.querySelectorAll('[data-plug-action]').forEach((btn) => {
@@ -660,7 +621,7 @@ document.querySelectorAll('[data-plug-action]').forEach((btn) => {
     const labels = {
       on: 'Akıllı prizi AÇMAK istiyor musunuz?',
       off: 'UYARI: Akıllı prizi KAPATMAK PC elektriğini aniden keser. Emin misiniz?',
-      cycle: 'Akıllı prizi 10 saniye kapatıp yeniden açmak (Hard Reset) istiyor musunuz?'
+      cycle: 'Akıllı prizi 10 saniye kapatıp yeniden açmak istiyor musunuz?'
     };
     openConfirm(labels[act], async () => {
       const res = await apiPost('/api/smartplug/action', { action: act });
@@ -669,12 +630,10 @@ document.querySelectorAll('[data-plug-action]').forEach((btn) => {
   });
 });
 
-$('selfUpdateBtn').addEventListener('click', () => {
-  const repo = $('githubRepoInput').value.trim();
-  if (!repo) {
-    showToast('GitHub repo adını girin (ör. bgencses-ship-it/cloud-rig).');
-    return;
-  }
+// Self-Update
+$('runSelfUpdateBtn').addEventListener('click', () => {
+  const repo = $('githubRepoInput').value.trim() || 'bgencses-ship-it/cloud-rig';
+  $('updateModal').classList.add('hidden');
   openConfirm(`${repo} üzerinden en güncel sürümü indirip paneli yenilemek istiyor musunuz?`, async () => {
     const res = await apiPost('/api/system/update', { githubRepo: repo });
     showToast(res.message);
@@ -682,52 +641,35 @@ $('selfUpdateBtn').addEventListener('click', () => {
   });
 });
 
+// Copy & Mock & Offline
+const copyVal = (id, label) => {
+  const txt = $(id).textContent;
+  if (!txt || txt === '--' || txt === 'Bağlı değil') return;
+  navigator.clipboard?.writeText(txt).then(() => showToast(`${label} kopyalandı.`));
+};
+$('copyLanBtn').addEventListener('click', () => copyVal('lanIpText', 'LAN IP'));
+$('copyTsBtn').addEventListener('click', () => copyVal('tsIpText', 'Tailscale IP'));
+$('copyMacBtn').addEventListener('click', () => copyVal('macText', 'MAC'));
+$('offlineCopyMacBtn').addEventListener('click', () => copyVal('offlineMacText', 'MAC'));
+
 $('mockToggleBtn').addEventListener('click', async () => {
   try {
     const res = await apiPost('/api/mock/toggle-stream');
-    showToast(res.active ? 'Simülasyon akışı başlatıldı.' : 'Simülasyon akışı durduruldu.');
+    showToast(res.active ? 'Simülasyon akışı açıldı.' : 'Simülasyon akışı kapatıldı.');
     await loadInitialState();
-  } catch (err) {
-    showToast(err.message);
-  }
+  } catch (err) { showToast(err.message); }
 });
-
-const copyText = (text, label) => {
-  if (!text || text === '--') return;
-  navigator.clipboard?.writeText(text.split(' ')[0]).then(() => showToast(`${label} kopyalandı.`));
-};
-$('copyLanBtn').addEventListener('click', () => copyText($('lanIpText').textContent, 'LAN IP'));
-$('copyTsBtn').addEventListener('click', () => copyText($('tsIpText').textContent, 'Tailscale IP'));
-$('copyMacBtn').addEventListener('click', () => copyText($('macText').textContent, 'MAC Adresi'));
-$('offlineCopyMacBtn').addEventListener('click', () => copyText($('offlineMacText').textContent, 'MAC Adresi'));
 
 $('offlinePlugWakeBtn').addEventListener('click', async () => {
   const url = localStorage.getItem('rig_plug_webhook');
   if (!url) return;
   try {
-    await fetch(url, {
-      method: 'POST',
-      mode: 'no-cors',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'on', source: 'cloud-rig-pwa-offline' })
-    });
+    await fetch(url, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'on' }) });
     showToast('Akıllı priz açma sinyali gönderildi.');
-  } catch {
-    showToast('Webhook isteği gönderilemedi.');
-  }
+  } catch { showToast('Webhook gönderilemedi.'); }
 });
 
 $('offlineRetryBtn').addEventListener('click', () => window.location.reload());
-
-$('navTabs').addEventListener('click', (e) => {
-  const btn = e.target.closest('button');
-  if (!btn) return;
-  const tab = btn.dataset.tab;
-  $('navTabs').querySelectorAll('.nav-tab').forEach((t) => t.classList.toggle('active', t === btn));
-  document.querySelectorAll('#dashboard [data-section]').forEach((sec) => {
-    sec.classList.toggle('hidden', tab !== 'all' && sec.dataset.section !== tab);
-  });
-});
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -739,11 +681,7 @@ if ('serviceWorker' in navigator) {
     const res = await fetch('/api/auth/me');
     const data = await res.json();
     if (data.authenticated) {
-      $('loginOverlay').classList.add('hidden');
-      $('offlineOverlay').classList.add('hidden');
-      $('dashboard').classList.remove('hidden');
-      $('navTabs').classList.remove('hidden');
-      $('logoutBtn').classList.remove('hidden');
+      showDashboard();
       await loadInitialState();
       connectSse();
     } else {

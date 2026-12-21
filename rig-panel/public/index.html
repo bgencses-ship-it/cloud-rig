@@ -4,253 +4,277 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#000000">
-  <title>Cloud Rig Panel</title>
+  <title>Cloud Rig</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">
-      <span id="connDot" class="brand-dot offline"></span>
-      <span id="hostTitle">CLOUD-RIG</span>
+    <div class="brand-wrap">
+      <span id="connDot" class="status-dot offline"></span>
+      <span id="hostTitle" class="brand-title">Safak-PC</span>
+      <span id="hostSub" class="brand-sub tabular">Bağlanıyor...</span>
     </div>
-    <div class="badges">
-      <span id="mockBadge" class="badge warn hidden">SIMÜLASYON</span>
-      <span id="streamBadge" class="badge">Boşta</span>
-      <span id="sseBadge" class="badge">Bağlanıyor...</span>
-      <button id="logoutBtn" class="btn-sm btn-ghost hidden" type="button">Çıkış</button>
+    <div class="top-actions">
+      <span id="mockBadge" class="pill-badge warn hidden">MOCK</span>
+      <span id="streamBadge" class="pill-badge">Hazır</span>
+      <button id="openUpdateBtn" class="btn-top hidden" type="button">Güncelle</button>
+      <button id="logoutBtn" class="btn-top hidden" type="button">Çıkış</button>
     </div>
   </header>
 
-  <nav id="navTabs" class="nav-tabs hidden">
-    <button class="nav-tab active" data-tab="all" type="button">Tümü</button>
-    <button class="nav-tab" data-tab="control" type="button">Kontrol</button>
-    <button class="nav-tab" data-tab="telemetry" type="button">Performans</button>
-    <button class="nav-tab" data-tab="system" type="button">Uygulamalar &amp; Sistem</button>
-  </nav>
-
-  <main id="dashboard" class="container hidden">
-    <!-- 1. GPU & CPU Cockpit -->
-    <section class="card span-8" data-section="telemetry">
-      <div class="card-header">
-        <h2 class="card-title" id="gpuName">NVIDIA GPU</h2>
-        <span id="uptimeText" class="muted tabular">--</span>
-      </div>
-      <div class="metrics-grid">
-        <div class="metric-box">
-          <div class="metric-label">Sıcaklık</div>
-          <div id="gpuTemp" class="metric-value tabular">-- °C</div>
-          <div id="gpuPstate" class="metric-sub tabular">--</div>
+  <main id="dashboard" class="shell hidden">
+    <!-- 1. Hero Telemetry Strip -->
+    <section class="card span-full">
+      <div class="kpi-grid">
+        <div class="kpi">
+          <span class="kpi-label">GPU Sıcaklık</span>
+          <span id="gpuTemp" class="kpi-val tabular">-- °C</span>
+          <span id="gpuTempSub" class="kpi-sub tabular">Fan --% • --</span>
         </div>
-        <div class="metric-box">
-          <div class="metric-label">GPU / NVENC</div>
-          <div id="gpuLoad" class="metric-value tabular">--% / --%</div>
-          <div class="progress-track"><div id="gpuLoadBar" class="progress-fill" style="width:0%"></div></div>
+        <div class="kpi">
+          <span class="kpi-label">GPU Yük</span>
+          <span id="gpuLoad" class="kpi-val tabular">--%</span>
+          <span id="nvencSub" class="kpi-sub tabular">NVENC --%</span>
+          <div class="bar-track"><div id="gpuLoadBar" class="bar-fill" style="width:0%"></div></div>
         </div>
-        <div class="metric-box">
-          <div class="metric-label">VRAM</div>
-          <div id="vramText" class="metric-value tabular">-- GB</div>
-          <div class="progress-track"><div id="vramBar" class="progress-fill" style="width:0%"></div></div>
+        <div class="kpi">
+          <span class="kpi-label">VRAM</span>
+          <span id="vramText" class="kpi-val tabular">-- GB</span>
+          <span id="vramSub" class="kpi-sub tabular">/ -- GB</span>
+          <div class="bar-track"><div id="vramBar" class="bar-fill" style="width:0%"></div></div>
         </div>
-        <div class="metric-box">
-          <div class="metric-label">Güç &amp; CPU</div>
-          <div id="powerText" class="metric-value tabular">-- W</div>
-          <div id="cpuRamSub" class="metric-sub tabular">CPU --% • RAM -- GB</div>
+        <div class="kpi">
+          <span class="kpi-label">Güç &amp; Sistem</span>
+          <span id="powerText" class="kpi-val tabular">-- W</span>
+          <span id="sysSub" class="kpi-sub tabular">CPU --% • RAM -- GB</span>
         </div>
       </div>
-      <div class="sparkline-wrap">
-        <div class="card-header">
-          <span class="muted">GPU Sıcaklık (Cyan) &amp; Yük (Yeşil)</span>
-          <span id="fanText" class="muted tabular">Fan: --%</span>
+      <div class="chart-box">
+        <div class="card-head">
+          <span id="gpuName" class="muted">NVIDIA GPU</span>
+          <span class="muted">Sıcaklık (Mavi) • Yük (Yeşil)</span>
         </div>
-        <svg id="sparklineSvg" class="sparkline-svg" viewBox="0 0 300 58" preserveAspectRatio="none"></svg>
+        <svg id="sparklineSvg" class="chart-svg" viewBox="0 0 300 62" preserveAspectRatio="none"></svg>
       </div>
     </section>
 
-    <!-- 2. Network -->
-    <section class="card span-4" data-section="telemetry">
-      <div class="card-header">
-        <h2 class="card-title">Ağ Bilgileri</h2>
+    <!-- 2. Güç & Oyun Kontrolü -->
+    <section class="card">
+      <div class="card-head">
+        <h2 class="card-title">Güç &amp; Oyun Kontrolü</h2>
+        <button id="mockToggleBtn" class="btn-top hidden" type="button">Stream Simüle</button>
       </div>
-      <div class="list-stack">
-        <div class="row-item">
-          <div class="row-left">
-            <span class="metric-label">LAN IP</span>
-            <span id="lanIpText" class="row-title tabular">--</span>
-          </div>
-          <button id="copyLanBtn" class="btn-sm btn-ghost" type="button">Kopyala</button>
+      <div class="action-grid">
+        <button class="btn-amber" data-confirm-action="close-game" data-confirm-label="Çalışan oyunu kapatmak istediğinize emin misiniz?" type="button">Oyunu Kapat</button>
+        <button id="terminateStreamBtn" class="btn-soft" type="button">Yayını Kes</button>
+        <button class="btn-amber" data-confirm-action="finish-and-sleep" data-confirm-label="Oyunu kapatıp bilgisayarı uyku moduna al?" type="button">Oyunu Kapat - Uyut</button>
+        <button class="btn-rose" data-confirm-action="finish-and-shutdown" data-confirm-label="Oyunu kapatıp bilgisayarı tamamen kapat?" type="button">Oyunu Kapat - Kapat</button>
+        <button class="btn-soft" data-confirm-action="sleep" data-confirm-label="Bilgisayarı uyku moduna al?" type="button">Uyku Modu</button>
+        <button class="btn-soft" data-action="lock" type="button">Oturumu Kilitle</button>
+        <button class="btn-amber" data-confirm-action="reboot" data-confirm-label="Bilgisayarı yeniden başlat?" type="button">Yeniden Başlat</button>
+        <button class="btn-rose" data-confirm-action="shutdown" data-confirm-label="Bilgisayarı tamamen kapat?" type="button">Bilgisayarı Kapat</button>
+      </div>
+      <div class="divider"></div>
+      <div class="seg-block">
+        <div class="seg-head">
+          <span class="seg-label">Windows Güç Planı</span>
         </div>
-        <div class="row-item">
-          <div class="row-left">
-            <span class="metric-label">Tailscale IP</span>
-            <span id="tsIpText" class="row-title tabular">--</span>
-          </div>
-          <button id="copyTsBtn" class="btn-sm btn-ghost" type="button">Kopyala</button>
-        </div>
-        <div class="row-item">
-          <div class="row-left">
-            <span class="metric-label">MAC (WoL)</span>
-            <span id="macText" class="row-title tabular">--</span>
-          </div>
-          <button id="copyMacBtn" class="btn-sm btn-ghost" type="button">Kopyala</button>
-        </div>
-      </div>
-      <button id="mockToggleBtn" class="btn-primary hidden" type="button">Simülasyon: Stream Aç/Kapat</button>
-    </section>
-
-    <!-- 3. Quick Controls -->
-    <section class="card span-6" data-section="control">
-      <div class="card-header">
-        <h2 class="card-title">Hızlı Kontroller</h2>
-      </div>
-      <div class="actions-grid">
-        <button class="btn-warn" data-confirm-action="close-game" data-confirm-label="Çalışan oyunu kapatmak istediğinize emin misiniz?" type="button">Oyunu Kapat</button>
-        <button class="btn-warn" data-confirm-action="finish-and-sleep" data-confirm-label="Çalışan oyunları kapatıp PC'yi uyku moduna al?" type="button">Oyunu Kapat - Uyut</button>
-        <button class="btn-danger" data-confirm-action="finish-and-shutdown" data-confirm-label="Çalışan oyunları kapatıp PC'yi tamamen kapat?" type="button">Oyunu Kapat - Kapat</button>
-        <button id="terminateStreamBtn" class="btn-warn" type="button">Yayını Kes</button>
-        <button data-action="lock" type="button">Oturumu Kilitle</button>
-        <button class="btn-warn" data-confirm-action="sleep" data-confirm-label="Bilgisayarı uyku moduna al?" type="button">Uyku Modu</button>
-        <button class="btn-warn" data-confirm-action="reboot" data-confirm-label="Bilgisayarı yeniden başlat?" type="button">Yeniden Başlat</button>
-        <button class="btn-danger" data-confirm-action="shutdown" data-confirm-label="Bilgisayarı tamamen kapat?" type="button">Bilgisayarı Kapat</button>
-      </div>
-      <div class="control-row">
-        <div><strong>Güç Planı</strong></div>
-        <div class="pills" id="powerPlanPills">
-          <button class="pill" data-plan="balanced" type="button">Dengeli</button>
-          <button class="pill" data-plan="performance" type="button">Performans</button>
-          <button class="pill" data-plan="powersaver" type="button">Tasarruf</button>
+        <div class="segmented" id="powerPlanBar">
+          <button data-plan="balanced" type="button">Dengeli</button>
+          <button data-plan="performance" type="button">Performans</button>
+          <button data-plan="powersaver" type="button">Tasarruf</button>
         </div>
       </div>
     </section>
 
-    <!-- 4. Watchdog & Smart Plug (Clean horizontal rows) -->
-    <section class="card span-6" data-section="control">
-      <div class="card-header">
-        <h2 class="card-title">Otomasyon &amp; Akıllı Priz</h2>
-        <span id="watchdogCountdown" class="badge tabular">Oto-Uyku Kapalı</span>
+    <!-- 3. Otomasyon & İndirme Modu -->
+    <section class="card">
+      <div class="card-head">
+        <h2 class="card-title">Otomasyon</h2>
+        <span id="watchdogBadge" class="pill-badge tabular">Oto-Uyku Kapalı</span>
       </div>
-      <div class="list-stack">
-        <div class="row-item">
-          <div class="row-left">
-            <span class="row-title">Oto-Uyku</span>
-          </div>
-          <div style="display:flex;gap:6px;align-items:center;flex-shrink:0;">
-            <select id="idleMinutesSelect" class="input-select" style="min-height:34px;padding:4px 8px;">
-              <option value="15">15 dk</option>
-              <option value="30">30 dk</option>
-              <option value="45">45 dk</option>
-              <option value="60">60 dk</option>
-              <option value="120">120 dk</option>
-            </select>
-            <button id="toggleWatchdogBtn" class="btn-sm" type="button">Kapalı</button>
-          </div>
+
+      <div class="seg-block">
+        <div class="seg-head">
+          <span class="seg-label">Boşta Otomatik Uyku</span>
+          <button id="toggleWatchdogSwitch" class="switch" type="button" aria-label="Boşta Otomatik Uyku"></button>
         </div>
-        <div class="row-item">
-          <div class="row-left">
-            <span class="row-title">İndirme Modu</span>
-            <span id="caffeinateStatus" class="muted">Kapalı</span>
-          </div>
-          <div class="pills" id="caffeinatePills">
-            <button class="pill" data-caff="off" type="button">Kapalı</button>
-            <button class="pill" data-caff="2" type="button">2s</button>
-            <button class="pill" data-caff="indefinite" type="button">Süresiz</button>
-          </div>
-        </div>
-        <div class="row-item">
-          <div class="row-left">
-            <span class="row-title">Oto-Kurtarma</span>
-          </div>
-          <div class="pills">
-            <button id="toggleAutoHealBtn" class="pill" type="button">Apollo</button>
-            <button id="toggleAutoHealTsBtn" class="pill" type="button">Tailscale</button>
-          </div>
+        <div class="segmented" id="idleMinutesBar">
+          <button data-mins="15" type="button">15 dk</button>
+          <button data-mins="30" type="button">30 dk</button>
+          <button data-mins="60" type="button">60 dk</button>
+          <button data-mins="120" type="button">120 dk</button>
         </div>
       </div>
 
       <div class="divider"></div>
 
-      <div class="card-header">
-        <div style="display:flex;align-items:center;gap:8px;">
-          <span class="row-title">Akıllı Priz</span>
-          <span id="smartPlugBadge" class="badge">Kapalı</span>
+      <div class="seg-block">
+        <div class="seg-head">
+          <span class="seg-label">İndirme Modu (Uyanık Tut)</span>
+          <span id="caffeinateSub" class="muted tabular">Kapalı</span>
         </div>
-        <button id="togglePlugConfigBtn" class="btn-sm btn-ghost" type="button">Ayarlar</button>
-      </div>
-      <div class="plug-actions">
-        <button class="btn-emerald btn-sm" data-plug-action="on" type="button">Prizi Aç</button>
-        <button class="btn-warn btn-sm" data-plug-action="cycle" type="button">10sn Sıfırla</button>
-        <button class="btn-danger btn-sm" data-plug-action="off" type="button">Prizi Kapat</button>
+        <div class="segmented" id="caffeinateBar">
+          <button data-caff="off" type="button">Kapalı</button>
+          <button data-caff="1" type="button">1s</button>
+          <button data-caff="2" type="button">2s</button>
+          <button data-caff="4" type="button">4s</button>
+          <button data-caff="indefinite" type="button">Süresiz</button>
+        </div>
       </div>
 
-      <div id="smartPlugConfigPanel" class="list-stack hidden">
-        <div class="row-item">
-          <button id="toggleSmartPlugBtn" class="btn-sm" type="button">Kapalı</button>
-          <select id="smartPlugModeSelect" class="input-select" style="flex:1;min-height:36px;">
-            <option value="webhook">Webhook (IFTTT / HA)</option>
-            <option value="tuya_cloud">Tuya Cloud OpenAPI</option>
-          </select>
+      <div class="divider"></div>
+
+      <div class="seg-block">
+        <div class="seg-head">
+          <span class="seg-label">Otomatik Servis Kurtarma</span>
         </div>
-        <div id="webhookFields">
-          <input id="smartPlugWebhookInput" class="input-text" style="width:100%;" type="url" placeholder="https://maker.ifttt.com/... Webhook URL">
+        <div class="toggle-pair">
+          <div class="toggle-tile">
+            <span id="healStreamLabel" class="seg-label">Apollo</span>
+            <button id="toggleAutoHealSwitch" class="switch" type="button" aria-label="Apollo Oto-Kurtarma"></button>
+          </div>
+          <div class="toggle-tile">
+            <span class="seg-label">Tailscale</span>
+            <button id="toggleAutoHealTsSwitch" class="switch" type="button" aria-label="Tailscale Oto-Kurtarma"></button>
+          </div>
         </div>
-        <div id="tuyaFields" class="list-stack hidden">
-          <select id="tuyaRegionSelect" class="input-select">
-            <option value="eu">Bölge: Avrupa / Türkiye (EU)</option>
-            <option value="us">Bölge: Amerika (US)</option>
-            <option value="cn">Bölge: Çin (CN)</option>
-            <option value="in">Bölge: Hindistan (IN)</option>
-          </select>
-          <input id="tuyaAccessIdInput" class="input-text" type="text" placeholder="Tuya Access ID">
-          <input id="tuyaAccessSecretInput" class="input-text" type="password" placeholder="Tuya Access Secret">
-          <input id="tuyaDeviceIdInput" class="input-text" type="text" placeholder="Tuya Device ID">
-        </div>
-        <button id="saveSmartPlugBtn" class="btn-primary btn-sm" type="button">Ayarları Kaydet</button>
       </div>
     </section>
 
-    <!-- 5. Task Manager (Zero inner scroll — Top 6 apps + Full Modal) -->
-    <section class="card span-6" data-section="system">
-      <div class="card-header">
+    <!-- 4. Çalışan Uygulamalar (Zero Scroll + Searchable Modal) -->
+    <section class="card">
+      <div class="card-head">
         <h2 class="card-title">Çalışan Uygulamalar</h2>
-        <button id="openAllAppsBtn" class="btn-sm btn-ghost" type="button">Tümünü Gör</button>
+        <button id="openAllAppsBtn" class="btn-top" type="button">Tümünü Gör</button>
       </div>
-      <div id="appsGrid" class="apps-grid"></div>
+      <div id="appsList" class="app-list"></div>
     </section>
 
-    <!-- 6. Services, Recent Logs & Update (Zero inner scroll) -->
-    <section class="card span-6" data-section="system">
-      <div class="card-header">
-        <h2 class="card-title">Servisler &amp; Sistem</h2>
+    <!-- 5. Akıllı Priz, Servisler & Ağ -->
+    <section class="card">
+      <div class="card-head">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <h2 class="card-title">Akıllı Priz</h2>
+          <span id="smartPlugBadge" class="pill-badge">Kapalı</span>
+        </div>
+        <button id="openPlugSettingsBtn" class="btn-top" type="button">Ayarlar</button>
       </div>
-      <div id="servicesList" class="service-grid"></div>
+      <div class="plug-row">
+        <button class="btn-emerald" data-plug-action="on" type="button">Prizi Aç</button>
+        <button class="btn-amber" data-plug-action="cycle" type="button">10sn Sıfırla</button>
+        <button class="btn-rose" data-plug-action="off" type="button">Prizi Kapat</button>
+      </div>
+
       <div class="divider"></div>
-      <div id="logsList" class="log-list"></div>
-      <div style="display:flex;gap:8px;margin-top:2px;">
-        <input id="githubRepoInput" class="input-text" style="flex:1;min-width:120px;" type="text" placeholder="bgencses-ship-it/cloud-rig">
-        <button id="selfUpdateBtn" class="btn-primary btn-sm" type="button">Güncelle</button>
+
+      <div class="card-head">
+        <h2 class="card-title">Servisler</h2>
+      </div>
+      <div id="servicesGrid" class="svc-grid"></div>
+
+      <div class="divider"></div>
+
+      <div class="net-pills">
+        <button id="copyLanBtn" class="net-pill" type="button">
+          <span class="net-pill-label">LAN IP</span>
+          <span id="lanIpText" class="net-pill-val tabular">--</span>
+        </button>
+        <button id="copyTsBtn" class="net-pill" type="button">
+          <span class="net-pill-label">Tailscale</span>
+          <span id="tsIpText" class="net-pill-val tabular">--</span>
+        </button>
+        <button id="copyMacBtn" class="net-pill" type="button">
+          <span class="net-pill-label">MAC (WoL)</span>
+          <span id="macText" class="net-pill-val tabular">--</span>
+        </button>
       </div>
     </section>
+
+    <!-- Footer Slim Event Bar -->
+    <div class="log-bar span-full">
+      <span id="latestLogText" class="log-latest">Sistem hazır.</span>
+      <button id="openLogsBtn" class="btn-top" type="button">Günlük</button>
+    </div>
   </main>
 
-  <!-- Full Task Manager Modal (Searchable) -->
-  <div id="appsModalOverlay" class="overlay hidden">
-    <div class="modal-card wide">
-      <div class="card-header">
+  <!-- Modal: All Running Apps (Searchable) -->
+  <div id="appsModal" class="overlay hidden">
+    <div class="modal wide">
+      <div class="card-head">
         <h3 class="card-title">Tüm Çalışan Uygulamalar</h3>
-        <button id="closeAppsModalBtn" class="btn-sm btn-ghost" type="button">Kapat</button>
+        <button id="closeAppsModalBtn" class="btn-top" type="button">Kapat</button>
       </div>
-      <input id="appsSearchInput" class="input-text" type="search" placeholder="Uygulama ara (ör. vodka, steam, chrome)...">
-      <div id="appsModalList" class="modal-scroll"></div>
+      <input id="appsSearchInput" class="field" type="search" placeholder="Uygulama ara (ör. vodka, steam, chrome)...">
+      <div id="appsModalList" class="modal-body-scroll"></div>
     </div>
   </div>
 
-  <!-- PIN Login Overlay -->
+  <!-- Modal: Smart Plug Settings -->
+  <div id="plugModal" class="overlay hidden">
+    <div class="modal">
+      <div class="card-head">
+        <h3 class="card-title">Akıllı Priz Ayarları</h3>
+        <button id="closePlugModalBtn" class="btn-top" type="button">Kapat</button>
+      </div>
+      <div class="seg-head">
+        <span class="seg-label">Akıllı Priz Aktif</span>
+        <button id="toggleSmartPlugSwitch" class="switch" type="button" aria-label="Akıllı Priz Aktif"></button>
+      </div>
+      <select id="smartPlugModeSelect" class="field">
+        <option value="webhook">Webhook (IFTTT / Home Assistant)</option>
+        <option value="tuya_cloud">Tuya Cloud OpenAPI (Doğrudan)</option>
+      </select>
+      <div id="webhookFields">
+        <input id="smartPlugWebhookInput" class="field" type="url" placeholder="https://maker.ifttt.com/... Webhook URL">
+      </div>
+      <div id="tuyaFields" class="app-list hidden">
+        <select id="tuyaRegionSelect" class="field">
+          <option value="eu">Bölge: Avrupa / Türkiye (EU)</option>
+          <option value="us">Bölge: Amerika (US)</option>
+          <option value="cn">Bölge: Çin (CN)</option>
+          <option value="in">Bölge: Hindistan (IN)</option>
+        </select>
+        <input id="tuyaAccessIdInput" class="field" type="text" placeholder="Tuya Access ID">
+        <input id="tuyaAccessSecretInput" class="field" type="password" placeholder="Tuya Access Secret">
+        <input id="tuyaDeviceIdInput" class="field" type="text" placeholder="Tuya Device ID">
+      </div>
+      <button id="saveSmartPlugBtn" class="btn-cyan" type="button">Kaydet</button>
+    </div>
+  </div>
+
+  <!-- Modal: GitHub Self-Update -->
+  <div id="updateModal" class="overlay hidden">
+    <div class="modal">
+      <div class="card-head">
+        <h3 class="card-title">GitHub'dan Güncelle</h3>
+        <button id="closeUpdateModalBtn" class="btn-top" type="button">Kapat</button>
+      </div>
+      <p class="muted" style="margin:0;">En güncel sürüm GitHub'dan indirilip panel 3 saniye içinde yenilenir.</p>
+      <input id="githubRepoInput" class="field" type="text" placeholder="bgencses-ship-it/cloud-rig">
+      <button id="runSelfUpdateBtn" class="btn-cyan" type="button">Şimdi Güncelle</button>
+    </div>
+  </div>
+
+  <!-- Modal: Full System Logs -->
+  <div id="logsModal" class="overlay hidden">
+    <div class="modal wide">
+      <div class="card-head">
+        <h3 class="card-title">Sistem Günlüğü</h3>
+        <button id="closeLogsModalBtn" class="btn-top" type="button">Kapat</button>
+      </div>
+      <div id="logsModalList" class="modal-body-scroll"></div>
+    </div>
+  </div>
+
+  <!-- Modal: PIN Login -->
   <div id="loginOverlay" class="overlay">
-    <div class="modal-card">
-      <h2 class="card-title" style="justify-content:center;font-size:1.15rem;">Cloud Rig Panel</h2>
+    <div class="modal">
+      <h2 class="card-title" style="text-align:center;font-size:1.15rem;">Cloud Rig</h2>
       <p class="muted" style="text-align:center;margin:0;">Devam etmek için PIN girin</p>
-      <div id="pinDisplay" class="pin-display tabular"></div>
+      <div id="pinDisplay" class="pin-box tabular"></div>
       <div id="loginError" class="muted" style="color:var(--rose);text-align:center;min-height:18px;"></div>
       <div class="numpad" id="numpad">
         <button type="button" data-key="1">1</button>
@@ -264,37 +288,37 @@
         <button type="button" data-key="9">9</button>
         <button type="button" data-key="clear">Sil</button>
         <button type="button" data-key="0">0</button>
-        <button type="button" class="btn-primary" data-key="enter">Giriş</button>
+        <button type="button" class="btn-cyan" data-key="enter">Giriş</button>
       </div>
     </div>
   </div>
 
-  <!-- Confirm Modal -->
+  <!-- Modal: Confirmation -->
   <div id="confirmOverlay" class="overlay hidden">
-    <div class="modal-card">
+    <div class="modal">
       <h3 class="card-title">Onay Gerekli</h3>
-      <p id="confirmMessage" class="muted" style="margin:0;color:var(--text);"></p>
+      <p id="confirmMessage" style="margin:0;font-size:0.9rem;color:var(--text-soft);"></p>
       <div style="display:flex;gap:10px;justify-content:flex-end;">
-        <button id="confirmCancelBtn" type="button">Vazgeç</button>
-        <button id="confirmOkBtn" class="btn-danger" type="button">Onayla</button>
+        <button id="confirmCancelBtn" class="btn-soft" type="button">Vazgeç</button>
+        <button id="confirmOkBtn" class="btn-rose" type="button">Onayla</button>
       </div>
     </div>
   </div>
 
-  <!-- Offline / Wake Recovery Overlay -->
+  <!-- Modal: Offline / Wake Recovery -->
   <div id="offlineOverlay" class="overlay hidden">
-    <div class="modal-card">
-      <h2 class="card-title" style="justify-content:center;font-size:1.15rem;">Rig Şu An Çevrimdışı</h2>
+    <div class="modal">
+      <h2 class="card-title" style="text-align:center;font-size:1.15rem;">Rig Çevrimdışı</h2>
       <p class="muted" style="text-align:center;margin:0;">PC uyku modunda veya kapalı görünüyor.</p>
-      <div class="row-item">
-        <div class="row-left">
-          <span class="metric-label">MAC (WoL)</span>
-          <span id="offlineMacText" class="row-title tabular">F0:2F:74:34:F6:57</span>
+      <div class="app-row">
+        <div class="app-info">
+          <span class="app-name">MAC (WoL)</span>
+          <span id="offlineMacText" class="app-ram tabular">F0:2F:74:34:F6:57</span>
         </div>
-        <button id="offlineCopyMacBtn" class="btn-sm btn-ghost" type="button">Kopyala</button>
+        <button id="offlineCopyMacBtn" class="btn-top" type="button">Kopyala</button>
       </div>
-      <button id="offlinePlugWakeBtn" class="btn-warn hidden" type="button">Akıllı Priz Webhook ile Aç</button>
-      <button id="offlineRetryBtn" class="btn-primary" type="button">Tekrar Bağlan</button>
+      <button id="offlinePlugWakeBtn" class="btn-amber hidden" type="button">Akıllı Priz ile Aç</button>
+      <button id="offlineRetryBtn" class="btn-cyan" type="button">Tekrar Bağlan</button>
     </div>
   </div>
 
