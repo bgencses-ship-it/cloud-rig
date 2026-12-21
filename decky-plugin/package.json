@@ -9,6 +9,7 @@
   },
   "author": "Safak",
   "license": "MIT",
+  "repository": "https://github.com/bgencses-ship-it/cloud-rig",
   "devDependencies": {
     "@decky/rollup": "^1.0.2",
     "@decky/ui": "^4.11.0",
