@@ -248,31 +248,6 @@ function renderState(state) {
     });
   }
 
-  // Profiles
-  const profilesGrid = $('profilesGrid');
-  profilesGrid.innerHTML = '';
-  for (const p of profiles || []) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `profile-card ${p.active ? 'active' : ''}`;
-    btn.innerHTML = `
-      <div class="profile-title">${p.title} ${p.active ? '✓' : ''}</div>
-      <div class="profile-meta">${p.resolution} @ ${p.refreshHz}Hz • ${p.hdr ? 'HDR' : 'SDR'} • ${p.codecHint}</div>
-      <div class="muted">LAN: ${p.bitrateLanMbps} Mbps • Dış Ağ: ${p.bitrateRemoteMbps} Mbps</div>
-      <div class="muted">${p.notes}</div>
-    `;
-    btn.addEventListener('click', async () => {
-      try {
-        await apiPost(`/api/profiles/${p.id}/select`);
-        showToast(`Profil seçildi: ${p.title}`);
-        await loadInitialState();
-      } catch (err) {
-        showToast(err.message);
-      }
-    });
-    profilesGrid.appendChild(btn);
-  }
-
   // Services
   const svcs = snapshot.services || {};
   const detectedServerName = svcs.streaming?.serverName && svcs.streaming.serverName !== 'None'
