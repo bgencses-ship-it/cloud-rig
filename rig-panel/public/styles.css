@@ -22,6 +22,8 @@
 html, body {
   margin: 0;
   padding: 0;
+  width: 100%;
+  overflow-x: clip;
   background: var(--bg);
   background-image: radial-gradient(ellipse 80% 35% at 50% -10%, rgba(56, 189, 248, 0.09), transparent 70%);
   color: var(--text);
@@ -78,17 +80,20 @@ button:disabled {
 .topbar {
   position: sticky;
   top: 0;
+  left: 0;
+  right: 0;
+  width: 100%;
   z-index: 30;
-  height: 58px;
-  padding: 0 20px;
-  background: rgba(0, 0, 0, 0.8);
+  min-height: 56px;
+  padding: calc(env(safe-area-inset-top, 0px) + 10px) 16px 10px;
+  background: rgba(0, 0, 0, 0.86);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
 }
 
 .brand-wrap {
@@ -176,12 +181,14 @@ button:disabled {
 }
 
 @media (max-width: 860px) {
-  .shell { grid-template-columns: 1fr; padding: 14px 12px 32px; gap: 14px; }
+  .shell { grid-template-columns: minmax(0, 1fr); padding: 14px 12px 32px; gap: 14px; }
 }
 
 .span-full { grid-column: 1 / -1; }
 
 .card {
+  min-width: 0;
+  max-width: 100%;
   background: var(--surface);
   border: 1px solid var(--border);
   border-top-color: rgba(255, 255, 255, 0.11);
@@ -284,6 +291,11 @@ button:disabled {
   padding: 12px 14px 10px;
 }
 
+.chart-box .card-head {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
 .chart-svg {
   width: 100%;
   height: 62px;
@@ -296,6 +308,29 @@ button:disabled {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+
+.action-grid button {
+  min-width: 0;
+  padding: 8px 10px;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.2;
+}
+
+@media (max-width: 520px) {
+  .topbar { padding: calc(env(safe-area-inset-top, 0px) + 8px) 12px 8px; gap: 6px; }
+  .top-actions { gap: 6px; }
+  .btn-top { padding: 0 9px; font-size: 0.74rem; }
+  .pill-badge { padding: 0 8px; font-size: 0.72rem; }
+  .card { padding: 14px; }
+  .action-grid { gap: 8px; }
+  .action-grid button { font-size: 0.82rem; padding: 8px 6px; }
+  .kpi { padding: 12px; }
+  .kpi-val { font-size: 1.35rem; }
+  .kpi-sub { font-size: 0.72rem; }
+  .segmented button { font-size: 0.74rem; padding: 0 2px; }
+  .plug-row button { font-size: 0.78rem; }
 }
 
 .btn-soft {
@@ -350,7 +385,7 @@ button:disabled {
 .segmented {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: 1fr;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 4px;
   padding: 4px;
   background: #07090d;
@@ -359,6 +394,9 @@ button:disabled {
 }
 
 .segmented button {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   min-height: 34px;
   height: 34px;
   padding: 0 6px;
@@ -425,6 +463,7 @@ button:disabled {
 }
 
 .toggle-tile {
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -503,8 +542,13 @@ button:disabled {
 }
 
 .plug-row button {
+  min-width: 0;
   min-height: 40px;
+  padding: 6px 6px;
   font-size: 0.84rem;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.2;
 }
 
 .svc-grid {
@@ -514,6 +558,7 @@ button:disabled {
 }
 
 .svc-tile {
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -602,6 +647,8 @@ button:disabled {
 
 /* Footer Slim Event Bar */
 .log-bar {
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
