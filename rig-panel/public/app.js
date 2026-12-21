@@ -201,8 +201,10 @@ function createAppRow(proc) {
 
   const killBtn = document.createElement('button');
   killBtn.type = 'button';
-  killBtn.className = 'btn-sm btn-danger';
-  killBtn.textContent = 'Kapat';
+  killBtn.className = 'btn-icon-danger';
+  killBtn.title = `${cleanAppName(proc.name)} Kapat`;
+  killBtn.setAttribute('aria-label', `${cleanAppName(proc.name)} Kapat`);
+  killBtn.textContent = '✕';
   killBtn.addEventListener('click', () => {
     openConfirm(`${cleanAppName(proc.name)} uygulamasını kapatmak istediğinize emin misiniz?`, async () => {
       const res = await apiPost(`/api/processes/${proc.pid}/kill`);
@@ -294,10 +296,10 @@ function renderState(state) {
     $('toggleWatchdogBtn').textContent = watchdog.enabled ? 'Açık' : 'Kapalı';
     $('toggleWatchdogBtn').className = watchdog.enabled ? 'btn-sm btn-emerald' : 'btn-sm';
 
-    $('toggleAutoHealBtn').textContent = `${detectedServerName}: ${watchdog.autoHealStreaming ? 'Açık' : 'Kapalı'}`;
+    $('toggleAutoHealBtn').textContent = detectedServerName;
     $('toggleAutoHealBtn').classList.toggle('active', Boolean(watchdog.autoHealStreaming));
 
-    $('toggleAutoHealTsBtn').textContent = `Tailscale: ${watchdog.autoHealTailscale ? 'Açık' : 'Kapalı'}`;
+    $('toggleAutoHealTsBtn').textContent = 'Tailscale';
     $('toggleAutoHealTsBtn').classList.toggle('active', Boolean(watchdog.autoHealTailscale));
 
     if (watchdog.caffeinate?.active) {

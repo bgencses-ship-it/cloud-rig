@@ -124,7 +124,7 @@
       </div>
     </section>
 
-    <!-- 4. Watchdog & Smart Plug (Compact, settings tucked away) -->
+    <!-- 4. Watchdog & Smart Plug (Clean horizontal rows) -->
     <section class="card span-6" data-section="control">
       <div class="card-header">
         <h2 class="card-title">Otomasyon &amp; Akıllı Priz</h2>
@@ -133,10 +133,10 @@
       <div class="list-stack">
         <div class="row-item">
           <div class="row-left">
-            <span class="row-title">Boşta Otomatik Uyku</span>
+            <span class="row-title">Oto-Uyku</span>
           </div>
-          <div style="display:flex;gap:6px;align-items:center;">
-            <select id="idleMinutesSelect" class="input-select">
+          <div style="display:flex;gap:6px;align-items:center;flex-shrink:0;">
+            <select id="idleMinutesSelect" class="input-select" style="min-height:34px;padding:4px 8px;">
               <option value="15">15 dk</option>
               <option value="30">30 dk</option>
               <option value="45">45 dk</option>
@@ -149,7 +149,7 @@
         <div class="row-item">
           <div class="row-left">
             <span class="row-title">İndirme Modu</span>
-            <span id="caffeinateStatus" class="muted">Uykuyu engeller</span>
+            <span id="caffeinateStatus" class="muted">Kapalı</span>
           </div>
           <div class="pills" id="caffeinatePills">
             <button class="pill" data-caff="off" type="button">Kapalı</button>
@@ -162,8 +162,8 @@
             <span class="row-title">Oto-Kurtarma</span>
           </div>
           <div class="pills">
-            <button id="toggleAutoHealBtn" class="pill" type="button">Apollo: Açık</button>
-            <button id="toggleAutoHealTsBtn" class="pill" type="button">Tailscale: Açık</button>
+            <button id="toggleAutoHealBtn" class="pill" type="button">Apollo</button>
+            <button id="toggleAutoHealTsBtn" class="pill" type="button">Tailscale</button>
           </div>
         </div>
       </div>
@@ -175,18 +175,18 @@
           <span class="row-title">Akıllı Priz</span>
           <span id="smartPlugBadge" class="badge">Kapalı</span>
         </div>
-        <div class="pills">
-          <button class="btn-emerald btn-sm" data-plug-action="on" type="button">Aç</button>
-          <button class="btn-warn btn-sm" data-plug-action="cycle" type="button">Sıfırla</button>
-          <button class="btn-danger btn-sm" data-plug-action="off" type="button">Kapat</button>
-          <button id="togglePlugConfigBtn" class="btn-sm btn-ghost" type="button">Ayarlar</button>
-        </div>
+        <button id="togglePlugConfigBtn" class="btn-sm btn-ghost" type="button">Ayarlar</button>
+      </div>
+      <div class="plug-actions">
+        <button class="btn-emerald btn-sm" data-plug-action="on" type="button">Prizi Aç</button>
+        <button class="btn-warn btn-sm" data-plug-action="cycle" type="button">10sn Sıfırla</button>
+        <button class="btn-danger btn-sm" data-plug-action="off" type="button">Prizi Kapat</button>
       </div>
 
       <div id="smartPlugConfigPanel" class="list-stack hidden">
         <div class="row-item">
           <button id="toggleSmartPlugBtn" class="btn-sm" type="button">Kapalı</button>
-          <select id="smartPlugModeSelect" class="input-select" style="flex:1;">
+          <select id="smartPlugModeSelect" class="input-select" style="flex:1;min-height:36px;">
             <option value="webhook">Webhook (IFTTT / HA)</option>
             <option value="tuya_cloud">Tuya Cloud OpenAPI</option>
           </select>

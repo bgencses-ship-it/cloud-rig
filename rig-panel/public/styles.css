@@ -356,11 +356,11 @@ button:disabled {
 /* Watchdog & Controls */
 .control-row {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 12px 14px;
+  padding: 11px 13px;
   background: var(--card-elevated);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -368,16 +368,18 @@ button:disabled {
 
 .pills {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-wrap: nowrap;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .pill {
-  min-height: 38px;
-  padding: 7px 14px;
-  font-size: 0.84rem;
+  min-height: 34px;
+  padding: 5px 11px;
+  font-size: 0.8rem;
   font-weight: 600;
   border-radius: 999px;
+  white-space: nowrap;
 }
 
 .pill.active {
@@ -551,10 +553,11 @@ select.input-select, input.input-text {
 
 .row-item {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 11px 13px;
+  padding: 10px 12px;
   background: var(--card-elevated);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -562,17 +565,44 @@ select.input-select, input.input-text {
 
 .row-left {
   min-width: 0;
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
 .row-title {
-  font-size: 0.9rem;
+  font-size: 0.88rem;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.btn-icon-danger {
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  flex-shrink: 0;
+  border-radius: 9px;
+  font-size: 0.95rem;
+  font-weight: 700;
+  line-height: 1;
+  border-color: rgba(244, 63, 94, 0.45);
+  background: rgba(244, 63, 94, 0.14);
+  color: var(--rose);
+}
+
+.btn-icon-danger:hover:not(:disabled) {
+  background: rgba(244, 63, 94, 0.26);
+  border-color: var(--rose);
+}
+
+.plug-actions {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
 }
 
 .divider {
