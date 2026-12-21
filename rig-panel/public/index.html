@@ -103,31 +103,23 @@
     <section class="card span-6" data-section="control">
       <div class="card-header">
         <h2 class="card-title">Hızlı Kontroller</h2>
+      </div>
+      <div class="actions-grid">
+        <button class="btn-warn" data-confirm-action="close-game" data-confirm-label="Çalışan oyunu kapatmak istediğinize emin misiniz?" type="button">Oyunu Kapat</button>
+        <button class="btn-warn" data-confirm-action="finish-and-sleep" data-confirm-label="Çalışan oyunları kapatıp PC'yi uyku moduna al?" type="button">Oyunu Kapat - Uyut</button>
+        <button class="btn-danger" data-confirm-action="finish-and-shutdown" data-confirm-label="Çalışan oyunları kapatıp PC'yi tamamen kapat?" type="button">Oyunu Kapat - Kapat</button>
+        <button id="terminateStreamBtn" class="btn-warn" type="button">Yayını Kes</button>
+        <button data-action="lock" type="button">Oturumu Kilitle</button>
+        <button class="btn-warn" data-confirm-action="sleep" data-confirm-label="Bilgisayarı uyku moduna al?" type="button">Uyku Modu</button>
+        <button class="btn-warn" data-confirm-action="reboot" data-confirm-label="Bilgisayarı yeniden başlat?" type="button">Yeniden Başlat</button>
+        <button class="btn-danger" data-confirm-action="shutdown" data-confirm-label="Bilgisayarı tamamen kapat?" type="button">Bilgisayarı Kapat</button>
+      </div>
+      <div class="control-row">
+        <div><strong>Güç Planı</strong></div>
         <div class="pills" id="powerPlanPills">
           <button class="pill" data-plan="balanced" type="button">Dengeli</button>
           <button class="pill" data-plan="performance" type="button">Performans</button>
           <button class="pill" data-plan="powersaver" type="button">Tasarruf</button>
-        </div>
-      </div>
-      <div>
-        <div class="group-label">Başlat &amp; Yayın</div>
-        <div class="actions-grid">
-          <button class="btn-emerald" data-launch-app="vodka" type="button">VODKA</button>
-          <button class="btn-emerald" data-action="launch-steam-bigpicture" type="button">Big Picture</button>
-          <button id="restartStreamingBtn" class="btn-primary" data-service="streaming" type="button">Apollo Yenile</button>
-          <button id="terminateStreamBtn" class="btn-warn" type="button">Yayını Kes</button>
-          <button class="btn-primary" data-service="audio" type="button">Ses Sıfırla</button>
-          <button data-action="lock" type="button">Kilitle</button>
-        </div>
-      </div>
-      <div>
-        <div class="group-label">Güç Yönetimi</div>
-        <div class="actions-grid">
-          <button class="btn-warn" data-confirm-action="finish-and-sleep" data-confirm-label="Çalışan oyunları kapatıp PC'yi uyut?" type="button">Oyun Bitti → Uyut</button>
-          <button class="btn-danger" data-confirm-action="finish-and-shutdown" data-confirm-label="Çalışan oyunları kapatıp PC'yi tamamen kapat?" type="button">Oyun Bitti → Kapat</button>
-          <button class="btn-warn" data-confirm-action="sleep" data-confirm-label="Bilgisayarı uyku moduna al?" type="button">Uyku</button>
-          <button class="btn-warn" data-confirm-action="reboot" data-confirm-label="Bilgisayarı yeniden başlat?" type="button">Reboot</button>
-          <button class="btn-danger" data-confirm-action="shutdown" data-confirm-label="Bilgisayarı kapat?" type="button">Kapat</button>
         </div>
       </div>
     </section>

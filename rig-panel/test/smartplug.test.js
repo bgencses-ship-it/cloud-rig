@@ -90,6 +90,16 @@ test('smartplug and app launcher endpoints work in mock mode', async () => {
     const planData = await planRes.json();
     assert.equal(planData.plan, 'balanced');
 
+    // Close active game only
+    const closeGameRes = await fetch(`${baseUrl}/api/power/close-game`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({})
+    });
+    assert.equal(closeGameRes.status, 200);
+    const closeGameData = await closeGameRes.json();
+    assert.equal(closeGameData.ok, true);
+
     // Finish-and-sleep macro
     const finishRes = await fetch(`${baseUrl}/api/power/finish-and-sleep`, {
       method: 'POST',

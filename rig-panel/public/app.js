@@ -285,7 +285,9 @@ function renderState(state) {
   const detectedServerName = svcs.streaming?.serverName && svcs.streaming.serverName !== 'None'
     ? svcs.streaming.serverName
     : 'Apollo';
-  $('restartStreamingBtn').textContent = `${detectedServerName} Yenile`;
+  if ($('restartStreamingBtn')) {
+    $('restartStreamingBtn').textContent = `${detectedServerName} Yenile`;
+  }
 
   if (watchdog) {
     $('idleMinutesSelect').value = String(watchdog.idleMinutes);

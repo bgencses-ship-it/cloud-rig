@@ -260,6 +260,19 @@ export async function createApp(options = {}) {
             return sendJson(res, 200, result);
           }
 
+          if (action === 'close-game') {
+            const latest = telemetry.getLatest();
+            const killable = (latest?.processes || []).filter((p) => !p.protected).slice(0, 1);
+            if (killable.length === 0) {
+              return sendJson(res, 200, { ok: true, closedCount: 0, message: 'Kapatılacak aktif oyun/uygulama bulunamadı.' });
+            }
+            const target = killable[0];
+            await platform.killProcess(target.pid);
+            watchdog.addLog('warn', `Oyun kapatıldı: ${target.name} (PID ${target.pid})`);
+            await telemetry.sample();
+            return sendJson(res, 200, { ok: true, closedCount: 1, name: target.name, message: `${target.name} kapatıldı.` });
+          }
+
           if (action === 'finish-and-sleep' || action === 'finish-and-shutdown') {
             const targetPower = action === 'finish-and-shutdown' ? 'shutdown' : 'sleep';
             const latest = telemetry.getLatest();
