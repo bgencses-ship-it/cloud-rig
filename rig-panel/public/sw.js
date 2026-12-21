@@ -1,5 +1,5 @@
-const CACHE_NAME = 'cloud-rig-v14';
-const ASSETS = ['/', '/index.html', '/styles.css', '/app.js', '/icon.svg', '/manifest.webmanifest'];
+const CACHE_NAME = 'cloud-rig-v15';
+const ASSETS = ['/', '/index.html', '/styles.css', '/app.js', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
