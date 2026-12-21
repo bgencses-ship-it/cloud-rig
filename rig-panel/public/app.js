@@ -87,35 +87,6 @@ async function loadInitialState() {
   }
   const state = await res.json();
   renderState(state);
-  loadApolloApps();
-}
-
-async function loadApolloApps() {
-  const grid = $('apolloAppsGrid');
-  if (!grid) return;
-  try {
-    const res = await fetch('/api/apps');
-    if (!res.ok) return;
-    const data = await res.json();
-    grid.innerHTML = '';
-    for (const app of data.apps || []) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'btn-emerald';
-      btn.textContent = app.name;
-      btn.addEventListener('click', async () => {
-        try {
-          const r = await apiPost('/api/apps/launch', { app: app.key });
-          showToast(r.message);
-        } catch (err) {
-          showToast(err.message);
-        }
-      });
-      grid.appendChild(btn);
-    }
-  } catch {
-    // ignore
-  }
 }
 
 function connectSse() {
@@ -350,10 +321,11 @@ function renderState(state) {
     servicesList.appendChild(div);
   }
 
-  // Processes
+  // Processes (Task Manager — show user-closable apps cleanly)
   const tbody = $('processesBody');
   tbody.innerHTML = '';
-  for (const proc of snapshot.processes || []) {
+  const procs = (snapshot.processes || []).filter((p) => !p.protected);
+  for (const proc of procs) {
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td>${proc.name}</td>
@@ -364,10 +336,9 @@ function renderState(state) {
     const killBtn = document.createElement('button');
     killBtn.type = 'button';
     killBtn.className = 'btn-sm btn-danger';
-    killBtn.textContent = proc.protected ? 'Korumalı' : 'Sonlandır';
-    killBtn.disabled = proc.protected;
+    killBtn.textContent = 'Kapat';
     killBtn.addEventListener('click', () => {
-      openConfirm(`${proc.name} (PID ${proc.pid}) sürecini sonlandırmak istediğinize emin misiniz?`, async () => {
+      openConfirm(`${proc.name} (PID ${proc.pid}) uygulamasını kapatmak istediğinize emin misiniz?`, async () => {
         const res = await apiPost(`/api/processes/${proc.pid}/kill`);
         showToast(res.message);
       });

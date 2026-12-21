@@ -13,6 +13,7 @@ export const PROTECTED_PROCESS_NAMES = new Set([
   'system',
   'idle',
   'registry',
+  'memory compression',
   'smss',
   'csrss',
   'wininit',
@@ -21,15 +22,7 @@ export const PROTECTED_PROCESS_NAMES = new Set([
   'svchost',
   'dwm',
   'winlogon',
-  'explorer',
-  'node',
-  'apollo',
-  'apolloservice',
-  'sunshine',
-  'sunshineservice',
-  'tailscaled',
-  'tailscale-ipn',
-  'sshd'
+  'node'
 ]);
 
 export function isProtectedProcess(name, pid) {
@@ -444,8 +437,8 @@ function createWindowsAdapter() {
 
   async function queryTopProcesses() {
     const psScript = `
-      Get-Process | Where-Object { $_.Id -gt 4 -and $_.WorkingSet64 -gt 10MB } |
-      Sort-Object WorkingSet64 -Descending | Select-Object -First 12 Id, ProcessName, @{Name='RamMb';Expression={[math]::Round($_.WorkingSet64 / 1MB)}} |
+      Get-Process | Where-Object { $_.Id -gt 4 -and $_.WorkingSet64 -gt 5MB } |
+      Sort-Object WorkingSet64 -Descending | Select-Object -First 25 Id, ProcessName, @{Name='RamMb';Expression={[math]::Round($_.WorkingSet64 / 1MB)}} |
       ConvertTo-Json -Compress
     `;
     try {

@@ -120,6 +120,16 @@
         <button class="btn-warn" data-confirm-action="reboot" data-confirm-label="Bilgisayarı Yeniden Başlat?" type="button">Yeniden Başlat</button>
         <button class="btn-danger" data-confirm-action="shutdown" data-confirm-label="Bilgisayarı Tamamen Kapat?" type="button">Bilgisayarı Kapat</button>
       </div>
+      <div class="control-row" style="margin-top:4px;">
+        <div>
+          <div><strong>Güç Planı</strong></div>
+        </div>
+        <div class="pills" id="powerPlanPills">
+          <button class="pill" data-plan="balanced" type="button">Dengeli</button>
+          <button class="pill" data-plan="performance" type="button">Performans</button>
+          <button class="pill" data-plan="powersaver" type="button">Tasarruf</button>
+        </div>
+      </div>
     </section>
 
     <!-- Watchdog & Caffeinate -->
@@ -174,7 +184,7 @@
     </section>
 
     <!-- Smart Plug (Tuya / Webhook) — Placed high for iPhone PWA -->
-    <section class="card span-6" data-section="control">
+    <section class="card span-12" data-section="control">
       <div class="card-header">
         <h2 class="card-title">Akıllı Priz (Tuya / Webhook)</h2>
         <span id="smartPlugBadge" class="badge">Kapalı</span>
@@ -212,28 +222,6 @@
       </div>
     </section>
 
-    <!-- Power Plan & Apollo Apps -->
-    <section class="card span-6" data-section="control">
-      <div class="card-header">
-        <h2 class="card-title">Güç Planı &amp; Hızlı Oyun Başlat</h2>
-      </div>
-      <div class="control-row">
-        <div>
-          <div><strong>Windows Güç Planı</strong></div>
-          <div class="muted">Oyunlarda Performans, indirmede Dengeli</div>
-        </div>
-        <div class="pills" id="powerPlanPills">
-          <button class="pill" data-plan="balanced" type="button">Dengeli</button>
-          <button class="pill" data-plan="performance" type="button">Performans</button>
-          <button class="pill" data-plan="powersaver" type="button">Tasarruf</button>
-        </div>
-      </div>
-      <div class="card-header" style="margin-top:4px;">
-        <span class="muted">Apollo / Sunshine Uygulamaları</span>
-      </div>
-      <div id="apolloAppsGrid" class="actions-grid"></div>
-    </section>
-
     <!-- Steam Deck OLED Profiles -->
     <section class="card span-12" data-section="telemetry">
       <div class="card-header">
@@ -243,16 +231,16 @@
       <div id="profilesGrid" class="profiles-grid"></div>
     </section>
 
-    <!-- Services & Processes -->
+    <!-- Services & Task Manager -->
     <section class="card span-6" data-section="system">
       <div class="card-header">
-        <h2 class="card-title">Servisler &amp; Kurtarma</h2>
+        <h2 class="card-title">Servisler &amp; Görev Yöneticisi</h2>
       </div>
       <div id="servicesList" class="service-list"></div>
       <div class="card-header" style="margin-top:6px;">
-        <h3 class="card-title">En Çok RAM Kullanan Süreçler</h3>
+        <h3 class="card-title">Çalışan Uygulamalar (Görev Yöneticisi)</h3>
       </div>
-      <div style="overflow-x:auto;">
+      <div style="overflow-x:auto;max-height:320px;overflow-y:auto;">
         <table class="proc-table">
           <thead>
             <tr>
