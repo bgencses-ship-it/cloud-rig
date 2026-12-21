@@ -581,15 +581,10 @@ function createWindowsAdapter() {
       `;
       await execFileAsync('powershell.exe', ['-NoProfile', '-Command', psScript], { timeout: 60000 });
 
-      // Restart CloudRigPanel scheduled task in background after returning HTTP response
-      const restartCmd = "Start-Sleep -Seconds 1; Stop-ScheduledTask -TaskName 'CloudRigPanel' -ErrorAction SilentlyContinue; Start-Sleep -Seconds 1; Start-ScheduledTask -TaskName 'CloudRigPanel'";
-      import('node:child_process').then(({ spawn }) => {
-        const child = spawn('powershell.exe', ['-NoProfile', '-Command', restartCmd], {
-          detached: true,
-          stdio: 'ignore'
-        });
-        child.unref();
-      }).catch(() => {});
+      // Spawn restart outside Scheduled Task job object via WMI/CIM so Stop-ScheduledTask won't kill the restarter
+      const innerCmd = "powershell.exe -NoProfile -WindowStyle Hidden -Command \"Start-Sleep 2; Stop-ScheduledTask -TaskName 'CloudRigPanel' -ErrorAction SilentlyContinue; Start-Sleep 1; Start-ScheduledTask -TaskName 'CloudRigPanel'\"";
+      const launcherPs = `Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${innerCmd.replace(/'/g, "''")}' } | Out-Null`;
+      execFileAsync('powershell.exe', ['-NoProfile', '-Command', launcherPs], { timeout: 10000 }).catch(() => {});
 
       return { ok: true, message: 'Panel GitHub üzerinden güncellendi! 3 saniye içinde yeniden başlıyor...' };
     },

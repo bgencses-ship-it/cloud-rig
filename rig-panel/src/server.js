@@ -284,6 +284,18 @@ export async function createApp(options = {}) {
                 // ignore if already exited
               }
             }
+            let plugScheduled = false;
+            if (targetPower === 'shutdown') {
+              try {
+                const sched = await smartPlug.schedulePowerOff(35);
+                plugScheduled = Boolean(sched?.scheduled);
+                if (plugScheduled) {
+                  watchdog.addLog('info', 'Akıllı priz 35 saniye sonra otomatik kapanacak şekilde zamanlandı.');
+                }
+              } catch (plugErr) {
+                watchdog.addLog('warn', `Akıllı priz kapanış zamanlaması atlandı: ${plugErr.message}`);
+              }
+            }
             watchdog.addLog('warn', `Oyun Bitti makrosu: süreçler kapatıldı, 3 saniye içinde ${targetPower === 'shutdown' ? 'kapatılıyor' : 'uyku moduna geçiliyor'}.`);
             setTimeout(() => {
               platform.executePowerAction(targetPower).catch(() => {});
@@ -291,15 +303,37 @@ export async function createApp(options = {}) {
             return sendJson(res, 200, {
               ok: true,
               closedCount: killable.length,
+              plugScheduled,
               message: targetPower === 'shutdown'
-                ? 'Oyunlar kapatıldı, bilgisayar tamamen kapatılıyor.'
+                ? (plugScheduled
+                  ? 'Oyunlar kapatıldı, PC kapatılıyor (35sn sonra priz de kapanacak).'
+                  : 'Oyunlar kapatıldı, bilgisayar tamamen kapatılıyor.')
                 : 'Oyunlar kapatıldı, bilgisayar uyku moduna alınıyor.'
             });
           }
 
+          let plugScheduled = false;
+          if (action === 'shutdown') {
+            try {
+              const sched = await smartPlug.schedulePowerOff(35);
+              plugScheduled = Boolean(sched?.scheduled);
+              if (plugScheduled) {
+                watchdog.addLog('info', 'Akıllı priz 35 saniye sonra otomatik kapanacak şekilde zamanlandı.');
+              }
+            } catch (plugErr) {
+              watchdog.addLog('warn', `Akıllı priz kapanış zamanlaması atlandı: ${plugErr.message}`);
+            }
+          }
+
           const result = await platform.executePowerAction(action);
           watchdog.addLog('warn', `Güç işlemi: ${result.message}`);
-          return sendJson(res, 200, result);
+          return sendJson(res, 200, {
+            ...result,
+            plugScheduled,
+            message: plugScheduled
+              ? 'Bilgisayar kapatılıyor, 35 saniye sonra akıllı priz de otomatik kapanacak.'
+              : result.message
+          });
         }
 
         const serviceMatch = pathname.match(/^\/api\/services\/([a-z]+)\/restart$/);

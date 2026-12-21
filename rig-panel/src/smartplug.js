@@ -63,13 +63,11 @@ async function fetchTuyaToken(cfg) {
   return data.result.access_token;
 }
 
-async function sendTuyaSwitchCommand(cfg, turnOn) {
+async function sendTuyaCommands(cfg, commands) {
   const baseUrl = TUYA_ENDPOINTS[cfg.tuyaRegion || 'eu'] || TUYA_ENDPOINTS.eu;
   const token = await fetchTuyaToken(cfg);
   const pathWithQuery = `/v1.0/iot-03/devices/${encodeURIComponent(cfg.tuyaDeviceId)}/commands`;
-  const body = JSON.stringify({
-    commands: [{ code: cfg.tuyaSwitchCode || 'switch_1', value: Boolean(turnOn) }]
-  });
+  const body = JSON.stringify({ commands });
   const { sign, timestamp } = signTuyaRequest({
     accessId: cfg.tuyaAccessId,
     accessSecret: cfg.tuyaAccessSecret,
@@ -96,6 +94,16 @@ async function sendTuyaSwitchCommand(cfg, turnOn) {
     throw new Error(data.msg || 'Tuya komutu basarisiz.');
   }
   return data;
+}
+
+async function sendTuyaSwitchCommand(cfg, turnOn) {
+  return sendTuyaCommands(cfg, [{ code: cfg.tuyaSwitchCode || 'switch_1', value: Boolean(turnOn) }]);
+}
+
+function getCountdownCode(switchCode) {
+  const m = String(switchCode || 'switch_1').match(/^switch_(\d+)$/);
+  if (m) return `countdown_${m[1]}`;
+  return 'countdown_1';
 }
 
 export function createSmartPlugManager({ getConfig, configPath, isMock = false }) {
@@ -204,10 +212,31 @@ export function createSmartPlugManager({ getConfig, configPath, isMock = false }
     };
   }
 
+  async function schedulePowerOff(delaySec = 35) {
+    const sp = getConfig().smartPlug || {};
+    if (!sp.enabled) {
+      return { ok: false, scheduled: false };
+    }
+    const sec = Math.max(15, Math.min(300, Math.round(Number(delaySec) || 35)));
+    if (isMock) {
+      return { ok: true, scheduled: true, delaySec: sec, simulated: true };
+    }
+    if (sp.mode === 'tuya_cloud') {
+      if (!sp.tuyaAccessId || !sp.tuyaAccessSecret || !sp.tuyaDeviceId) {
+        return { ok: false, scheduled: false };
+      }
+      const countdownCode = getCountdownCode(sp.tuyaSwitchCode);
+      await sendTuyaCommands(sp, [{ code: countdownCode, value: sec }]);
+      return { ok: true, scheduled: true, delaySec: sec, code: countdownCode };
+    }
+    return { ok: false, scheduled: false };
+  }
+
   return {
     getPublicConfig,
     getFullConfig,
     updateConfig,
-    executeAction
+    executeAction,
+    schedulePowerOff
   };
 }
