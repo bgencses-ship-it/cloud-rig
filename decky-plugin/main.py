@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import socket
+import ssl
 import subprocess
 import time
 import urllib.error
@@ -19,7 +20,27 @@ from typing import Any
 
 import decky
 
-PLUGIN_VERSION = "1.4.0"
+PLUGIN_VERSION = "1.4.1"
+
+
+def _ssl_context() -> ssl.SSLContext:
+    ctx = ssl.create_default_context()
+    try:
+        import certifi  # type: ignore
+        ctx.load_verify_locations(cafile=certifi.where())
+    except Exception:
+        pass
+    for ca_path in (
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/ssl/cert.pem",
+        "/etc/pki/tls/certs/ca-bundle.crt",
+    ):
+        if os.path.exists(ca_path):
+            try:
+                ctx.load_verify_locations(cafile=ca_path)
+            except Exception:
+                pass
+    return ctx
 
 TUYA_ENDPOINTS: dict[str, str] = {
     "eu": "https://openapi.tuyaeu.com",
@@ -91,7 +112,7 @@ def tuya_switch_sync(settings: dict[str, Any], turn_on: bool) -> dict[str, Any]:
         },
         method="GET",
     )
-    with urllib.request.urlopen(req, timeout=6.0) as resp:
+    with urllib.request.urlopen(req, timeout=6.0, context=_ssl_context()) as resp:
         tok_data = json.loads(resp.read().decode("utf-8"))
     if not tok_data.get("success") or not (tok_data.get("result") or {}).get("access_token"):
         raise RuntimeError(tok_data.get("msg") or "Tuya token alinamadi.")
@@ -113,7 +134,7 @@ def tuya_switch_sync(settings: dict[str, Any], turn_on: bool) -> dict[str, Any]:
         },
         method="POST",
     )
-    with urllib.request.urlopen(req2, timeout=6.0) as resp:
+    with urllib.request.urlopen(req2, timeout=6.0, context=_ssl_context()) as resp:
         cmd_data = json.loads(resp.read().decode("utf-8"))
     if not cmd_data.get("success"):
         raise RuntimeError(cmd_data.get("msg") or "Tuya priz komutu basarisiz.")
@@ -206,7 +227,8 @@ class Plugin:
 
         req = urllib.request.Request(url, data=data_bytes, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            ctx = _ssl_context() if url.lower().startswith("https://") else None
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
                 raw = resp.read().decode("utf-8")
                 return resp.status, json.loads(raw) if raw else {}
         except urllib.error.HTTPError as err:
@@ -550,7 +572,7 @@ class Plugin:
                 f"https://api.github.com/repos/{repo}/releases/latest",
                 headers={"User-Agent": "CloudRigDecky", "Accept": "application/vnd.github+json"},
             )
-            with urllib.request.urlopen(req, timeout=5.0) as resp:
+            with urllib.request.urlopen(req, timeout=6.0, context=_ssl_context()) as resp:
                 rel = json.loads(resp.read().decode("utf-8"))
 
             latest_tag = str(rel.get("tag_name", "")).lstrip("v")
@@ -578,7 +600,7 @@ class Plugin:
                 return {"ok": False, "error": "Gecersiz GitHub indirme adresi."}
 
             req = urllib.request.Request(download_url, headers={"User-Agent": "CloudRigDecky"})
-            with urllib.request.urlopen(req, timeout=20.0) as resp:
+            with urllib.request.urlopen(req, timeout=20.0, context=_ssl_context()) as resp:
                 zip_bytes = resp.read()
 
             plugin_dir = getattr(decky, "DECKY_PLUGIN_DIR", "")
