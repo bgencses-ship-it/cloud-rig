@@ -3,6 +3,7 @@ import { saveConfig } from './config.js';
 
 const TUYA_ENDPOINTS = {
   eu: 'https://openapi.tuyaeu.com',
+  eu_west: 'https://openapi-weaz.tuyaeu.com',
   us: 'https://openapi.tuyaus.com',
   cn: 'https://openapi.tuyacn.com',
   in: 'https://openapi.tuyain.com'

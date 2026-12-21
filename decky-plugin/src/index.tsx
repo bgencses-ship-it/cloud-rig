@@ -9,9 +9,9 @@ import {
 } from "@decky/ui";
 import { callable, definePlugin, toaster } from "@decky/api";
 import { CSSProperties, useCallback, useEffect, useRef, useState } from "react";
-import { FaCloud, FaPlug, FaPowerOff, FaRedo, FaShieldAlt, FaSyncAlt, FaTimes } from "react-icons/fa";
+import { FaCloud, FaPowerOff, FaRedo, FaShieldAlt, FaSyncAlt, FaTimes } from "react-icons/fa";
 
-const PLUGIN_VERSION = "1.3.0";
+const PLUGIN_VERSION = "1.4.0";
 
 interface RigSettings {
   lanIp: string;
@@ -20,6 +20,11 @@ interface RigSettings {
   port: number;
   pin: string;
   smartPlugWebhook?: string;
+  tuyaRegion?: string;
+  tuyaAccessId?: string;
+  tuyaAccessSecret?: string;
+  tuyaDeviceId?: string;
+  tuyaSwitchCode?: string;
   tempAlertThreshold?: number;
   githubRepo?: string;
 }
@@ -95,7 +100,6 @@ const restartService = callable<[serviceKey: string], { ok: boolean; message?: s
 const setCaffeinate = callable<[mode: string, hours: number], { ok: boolean; error?: string }>("set_caffeinate");
 const setWatchdog = callable<[enabled: boolean, idleMinutes: number, autoHeal: boolean, autoHealTs: boolean], { ok: boolean; error?: string }>("set_watchdog");
 const killProcess = callable<[pid: number], { ok: boolean; message?: string; error?: string }>("kill_process");
-const smartPlugWake = callable<[], { ok: boolean; message?: string; error?: string }>("smart_plug_wake");
 const smartPlugAction = callable<[action: string], { ok: boolean; message?: string; error?: string }>("smart_plug_action");
 const checkUpdate = callable<[], { ok: boolean; hasUpdate?: boolean; currentVersion?: string; latestVersion?: string; downloadUrl?: string; error?: string }>("check_update");
 const applyUpdate = callable<[downloadUrl: string], { ok: boolean; message?: string; error?: string }>("apply_update");
@@ -201,6 +205,11 @@ function Content() {
     port: 8787,
     pin: "2312",
     smartPlugWebhook: "",
+    tuyaRegion: "eu",
+    tuyaAccessId: "",
+    tuyaAccessSecret: "",
+    tuyaDeviceId: "",
+    tuyaSwitchCode: "switch_1",
     tempAlertThreshold: 83,
     githubRepo: "bgencses-ship-it/cloud-rig",
   });
@@ -291,6 +300,11 @@ function Content() {
   const caffMode = activeCaffKey(status?.watchdog?.caffeinate);
   const idleMins = status?.watchdog?.idleMinutes ?? 30;
   const activePlan = status?.powerPlan || "balanced";
+  const hasLocalPlug = Boolean(
+    (settings.tuyaAccessId && settings.tuyaAccessSecret && settings.tuyaDeviceId) ||
+    settings.smartPlugWebhook
+  );
+  const hasAnyPlug = hasLocalPlug || Boolean(status?.smartPlug?.enabled);
 
   return (
     <>
@@ -405,26 +419,39 @@ function Content() {
               <ButtonItem
                 layout="below"
                 disabled={busy}
-                onClick={() => runAction(() => wakePc(), "Wake-on-LAN", "Paket gönderildi.")}
+                onClick={() => runAction(() => wakePc(), "PC Açılıyor", "Uyandırma komutu gönderildi.")}
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: "center" }}>
                   <FaPowerOff />
-                  <span>PC&apos;yi Uyandır (Wake-on-LAN)</span>
+                  <span>{hasLocalPlug ? "PC'yi Aç (Priz + WoL)" : "PC'yi Uyandır (Wake-on-LAN)"}</span>
                 </div>
               </ButtonItem>
             </PanelSectionRow>
-            {Boolean(settings.smartPlugWebhook) && (
+            {hasLocalPlug && (
               <PanelSectionRow>
-                <ButtonItem
-                  layout="below"
-                  disabled={busy}
-                  onClick={() => runAction(() => smartPlugWake(), "Akıllı Priz", "Açma sinyali gönderildi.")}
-                >
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: "center" }}>
-                    <FaPlug />
-                    <span>Akıllı Priz ile Aç</span>
-                  </div>
-                </ButtonItem>
+                <Focusable flow-children="horizontal" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 5, width: "100%" }}>
+                  <DialogButton
+                    disabled={busy}
+                    style={actionBtnStyle("emerald")}
+                    onClick={() => runAction(() => smartPlugAction("on"), "Akıllı Priz", "Priz açıldı.")}
+                  >
+                    Prizi Aç
+                  </DialogButton>
+                  <DialogButton
+                    disabled={busy}
+                    style={actionBtnStyle("amber", armedKey === "off-plug-cycle")}
+                    onClick={() => runDoubleTap("off-plug-cycle", () => smartPlugAction("cycle"), "10sn sıfırlama tamamlandı.")}
+                  >
+                    {armedKey === "off-plug-cycle" ? "Onayla?" : "10sn Sıfırla"}
+                  </DialogButton>
+                  <DialogButton
+                    disabled={busy}
+                    style={actionBtnStyle("rose", armedKey === "off-plug-off")}
+                    onClick={() => runDoubleTap("off-plug-off", () => smartPlugAction("off"), "Priz kapatıldı.")}
+                  >
+                    {armedKey === "off-plug-off" ? "Onayla?" : "Kapat"}
+                  </DialogButton>
+                </Focusable>
               </PanelSectionRow>
             )}
           </>
@@ -724,7 +751,7 @@ function Content() {
 
           {/* 5. Akıllı Priz & Servisler */}
           <PanelSection title="Akıllı Priz & Servisler">
-            {status.smartPlug?.enabled && (
+            {hasAnyPlug && (
               <PanelSectionRow>
                 <Focusable flow-children="horizontal" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 5, width: "100%" }}>
                   <DialogButton
@@ -891,7 +918,47 @@ function Content() {
             </PanelSectionRow>
             <PanelSectionRow>
               <TextField
-                label="Akıllı Priz Webhook (Çevrimdışı)"
+                label="Tuya Access ID"
+                value={settings.tuyaAccessId || ""}
+                onChange={(e) => setSettings({ ...settings, tuyaAccessId: e.target.value })}
+              />
+            </PanelSectionRow>
+            <PanelSectionRow>
+              <TextField
+                label="Tuya Access Secret"
+                bIsPassword
+                value={settings.tuyaAccessSecret || ""}
+                onChange={(e) => setSettings({ ...settings, tuyaAccessSecret: e.target.value })}
+              />
+            </PanelSectionRow>
+            <PanelSectionRow>
+              <TextField
+                label="Tuya Device ID"
+                value={settings.tuyaDeviceId || ""}
+                onChange={(e) => setSettings({ ...settings, tuyaDeviceId: e.target.value })}
+              />
+            </PanelSectionRow>
+            <PanelSectionRow>
+              <div style={{ width: "100%" }}>
+                <div style={{ fontSize: 11, fontWeight: 600, color: C.muted, marginBottom: 5 }}>
+                  Tuya Priz Soketi
+                </div>
+                <Focusable flow-children="horizontal" style={segWrapStyle}>
+                  {["switch_1", "switch_2", "switch_3", "switch_4", "switch_5"].map((code, idx) => (
+                    <DialogButton
+                      key={code}
+                      style={segBtnStyle((settings.tuyaSwitchCode || "switch_1") === code)}
+                      onClick={() => setSettings({ ...settings, tuyaSwitchCode: code })}
+                    >
+                      {`P${idx + 1}`}
+                    </DialogButton>
+                  ))}
+                </Focusable>
+              </div>
+            </PanelSectionRow>
+            <PanelSectionRow>
+              <TextField
+                label="Akıllı Priz Webhook (Opsiyonel)"
                 value={settings.smartPlugWebhook || ""}
                 onChange={(e) => setSettings({ ...settings, smartPlugWebhook: e.target.value })}
               />

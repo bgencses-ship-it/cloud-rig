@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import io
 import json
 import os
@@ -8,14 +10,24 @@ import re
 import shutil
 import socket
 import subprocess
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from typing import Any
 
 import decky
 
-PLUGIN_VERSION = "1.3.0"
+PLUGIN_VERSION = "1.4.0"
+
+TUYA_ENDPOINTS: dict[str, str] = {
+    "eu": "https://openapi.tuyaeu.com",
+    "eu_west": "https://openapi-weaz.tuyaeu.com",
+    "us": "https://openapi.tuyaus.com",
+    "cn": "https://openapi.tuyacn.com",
+    "in": "https://openapi.tuyain.com",
+}
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "lanIp": "192.168.1.111",
@@ -24,9 +36,88 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "port": 8787,
     "pin": "2312",
     "smartPlugWebhook": "",
+    "tuyaRegion": "eu",
+    "tuyaAccessId": "",
+    "tuyaAccessSecret": "",
+    "tuyaDeviceId": "",
+    "tuyaSwitchCode": "switch_1",
     "tempAlertThreshold": 83,
     "githubRepo": "bgencses-ship-it/cloud-rig",
 }
+
+
+def tuya_sign(
+    access_id: str,
+    access_secret: str,
+    method: str,
+    path_with_query: str,
+    body: str = "",
+    access_token: str = "",
+    timestamp: str | None = None,
+) -> tuple[str, str]:
+    ts = timestamp if timestamp is not None else str(int(time.time() * 1000))
+    content_hash = hashlib.sha256(body.encode("utf-8")).hexdigest()
+    string_to_sign = "\n".join([method.upper(), content_hash, "", path_with_query])
+    sign_str = f"{access_id}{access_token}{ts}{string_to_sign}" if access_token else f"{access_id}{ts}{string_to_sign}"
+    sig = hmac.new(access_secret.encode("utf-8"), sign_str.encode("utf-8"), hashlib.sha256).hexdigest().upper()
+    return sig, ts
+
+
+def tuya_configured(settings: dict[str, Any]) -> bool:
+    return bool(
+        str(settings.get("tuyaAccessId", "")).strip()
+        and str(settings.get("tuyaAccessSecret", "")).strip()
+        and str(settings.get("tuyaDeviceId", "")).strip()
+    )
+
+
+def tuya_switch_sync(settings: dict[str, Any], turn_on: bool) -> dict[str, Any]:
+    access_id = str(settings.get("tuyaAccessId", "")).strip()
+    access_secret = str(settings.get("tuyaAccessSecret", "")).strip()
+    device_id = str(settings.get("tuyaDeviceId", "")).strip()
+    switch_code = str(settings.get("tuyaSwitchCode", "switch_1")).strip() or "switch_1"
+    region = str(settings.get("tuyaRegion", "eu")).strip() or "eu"
+    base_url = TUYA_ENDPOINTS.get(region, TUYA_ENDPOINTS["eu"])
+
+    token_path = "/v1.0/token?grant_type=1"
+    sig, ts = tuya_sign(access_id, access_secret, "GET", token_path)
+    req = urllib.request.Request(
+        f"{base_url}{token_path}",
+        headers={
+            "client_id": access_id,
+            "sign": sig,
+            "t": ts,
+            "sign_method": "HMAC-SHA256",
+        },
+        method="GET",
+    )
+    with urllib.request.urlopen(req, timeout=6.0) as resp:
+        tok_data = json.loads(resp.read().decode("utf-8"))
+    if not tok_data.get("success") or not (tok_data.get("result") or {}).get("access_token"):
+        raise RuntimeError(tok_data.get("msg") or "Tuya token alinamadi.")
+
+    token = str(tok_data["result"]["access_token"])
+    cmd_path = f"/v1.0/iot-03/devices/{urllib.parse.quote(device_id, safe='')}/commands"
+    body = json.dumps({"commands": [{"code": switch_code, "value": bool(turn_on)}]})
+    sig2, ts2 = tuya_sign(access_id, access_secret, "POST", cmd_path, body=body, access_token=token)
+    req2 = urllib.request.Request(
+        f"{base_url}{cmd_path}",
+        data=body.encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "client_id": access_id,
+            "access_token": token,
+            "sign": sig2,
+            "t": ts2,
+            "sign_method": "HMAC-SHA256",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req2, timeout=6.0) as resp:
+        cmd_data = json.loads(resp.read().decode("utf-8"))
+    if not cmd_data.get("success"):
+        raise RuntimeError(cmd_data.get("msg") or "Tuya priz komutu basarisiz.")
+    return cmd_data
 
 
 def build_magic_packet(mac: str) -> bytes:
@@ -222,12 +313,44 @@ class Plugin:
 
     async def wake_pc(self) -> dict[str, Any]:
         def _run() -> dict[str, Any]:
+            notes: list[str] = []
+            plug_err: str | None = None
+
+            if tuya_configured(self.settings):
+                try:
+                    tuya_switch_sync(self.settings, True)
+                    sock = str(self.settings.get("tuyaSwitchCode", "switch_1"))
+                    notes.append(f"Priz ({sock}) acildi")
+                except Exception as exc:
+                    plug_err = f"Priz hatasi: {exc}"
+            else:
+                webhook = str(self.settings.get("smartPlugWebhook", "")).strip()
+                if webhook:
+                    try:
+                        status, _ = self._http_json(webhook, method="POST", body={"action": "on", "source": "decky"}, timeout=3.0)
+                        if status < 400:
+                            notes.append("Priz webhook tetiklendi")
+                        else:
+                            plug_err = f"Webhook HTTP {status}"
+                    except Exception as exc:
+                        plug_err = f"Webhook hatasi: {exc}"
+
             mac = str(self.settings.get("mac", "")).strip()
             lan_ip = str(self.settings.get("lanIp", "")).strip()
-            sent_to = send_wol_sync(mac, lan_ip)
-            if not sent_to:
-                return {"ok": False, "error": "Wake-on-LAN paketi gonderilemedi."}
-            return {"ok": True, "message": f"WoL paketi gonderildi ({', '.join(sent_to)})."}
+            try:
+                sent_to = send_wol_sync(mac, lan_ip)
+                if sent_to:
+                    notes.append("WoL gonderildi")
+            except Exception as exc:
+                if not notes:
+                    return {"ok": False, "error": str(exc)}
+
+            if not notes:
+                return {"ok": False, "error": plug_err or "Wake-on-LAN paketi gonderilemedi."}
+            msg = " + ".join(notes) + "!"
+            if plug_err:
+                msg += f" ({plug_err})"
+            return {"ok": True, "message": msg}
 
         try:
             return await asyncio.to_thread(_run)
@@ -329,28 +452,35 @@ class Plugin:
             return {"ok": False, "error": str(exc)}
 
     async def smart_plug_wake(self) -> dict[str, Any]:
-        def _run() -> dict[str, Any]:
-            webhook = str(self.settings.get("smartPlugWebhook", "")).strip()
-            if webhook:
-                status, _ = self._http_json(webhook, method="POST", body={"action": "on", "source": "decky"}, timeout=3.0)
-                if status >= 400:
-                    return {"ok": False, "error": f"Webhook HTTP {status} hatasi."}
-                return {"ok": True, "message": "Akilli priz webhook tetiklendi!"}
-
-            # Fallback: try via rig-panel if online
-            _, data = self._authed_request_sync("/api/smartplug/action", method="POST", body={"action": "cycle"})
-            return data
-
-        try:
-            return await asyncio.to_thread(_run)
-        except Exception as exc:
-            return {"ok": False, "error": str(exc)}
+        return await self.smart_plug_action("on")
 
     async def smart_plug_action(self, action: str) -> dict[str, Any]:
         if action not in {"on", "off", "cycle"}:
             return {"ok": False, "error": f"Gecersiz priz komutu: {action}"}
 
         def _run() -> dict[str, Any]:
+            # Prefer direct Tuya Cloud from Steam Deck so it works even when PC is completely offline
+            if tuya_configured(self.settings):
+                sock = str(self.settings.get("tuyaSwitchCode", "switch_1"))
+                if action == "on":
+                    tuya_switch_sync(self.settings, True)
+                    return {"ok": True, "message": f"Tuya priz ({sock}) acildi."}
+                if action == "off":
+                    tuya_switch_sync(self.settings, False)
+                    return {"ok": True, "message": f"Tuya priz ({sock}) kapatildi."}
+                tuya_switch_sync(self.settings, False)
+                time.sleep(10)
+                tuya_switch_sync(self.settings, True)
+                return {"ok": True, "message": f"Tuya priz ({sock}) 10sn sifirlanip yeniden acildi."}
+
+            webhook = str(self.settings.get("smartPlugWebhook", "")).strip()
+            if webhook:
+                status, _ = self._http_json(webhook, method="POST", body={"action": action, "source": "decky"}, timeout=3.0)
+                if status >= 400:
+                    return {"ok": False, "error": f"Webhook HTTP {status} hatasi."}
+                return {"ok": True, "message": f"Akilli priz webhook tetiklendi ({action})."}
+
+            # Fallback: try via rig-panel if PC is online
             _, data = self._authed_request_sync("/api/smartplug/action", method="POST", body={"action": action})
             return data
 

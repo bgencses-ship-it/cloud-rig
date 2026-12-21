@@ -391,7 +391,10 @@ function renderState(state) {
     } else {
       localStorage.removeItem('rig_plug_webhook');
     }
-    $('smartPlugBadge').textContent = sp.enabled ? (sp.mode === 'tuya_cloud' ? 'Tuya' : 'Webhook') : 'Kapalı';
+    const sockLabel = sp.tuyaSwitchCode && sp.tuyaSwitchCode.startsWith('switch_')
+      ? `Priz ${sp.tuyaSwitchCode.split('_')[1]}`
+      : 'Tuya';
+    $('smartPlugBadge').textContent = sp.enabled ? (sp.mode === 'tuya_cloud' ? `Tuya · ${sockLabel}` : 'Webhook') : 'Kapalı';
     $('smartPlugBadge').className = sp.enabled ? 'pill-badge live' : 'pill-badge';
     $('toggleSmartPlugSwitch').classList.toggle('on', Boolean(sp.enabled));
 
@@ -400,6 +403,7 @@ function renderState(state) {
     if (document.activeElement !== $('tuyaRegionSelect')) $('tuyaRegionSelect').value = sp.tuyaRegion || 'eu';
     if (document.activeElement !== $('tuyaAccessIdInput')) $('tuyaAccessIdInput').value = sp.tuyaAccessId || '';
     if (document.activeElement !== $('tuyaDeviceIdInput')) $('tuyaDeviceIdInput').value = sp.tuyaDeviceId || '';
+    if (document.activeElement !== $('tuyaSwitchCodeSelect')) $('tuyaSwitchCodeSelect').value = sp.tuyaSwitchCode || 'switch_1';
     $('webhookFields').classList.toggle('hidden', sp.mode === 'tuya_cloud');
     $('tuyaFields').classList.toggle('hidden', sp.mode !== 'tuya_cloud');
   }
@@ -606,7 +610,8 @@ $('saveSmartPlugBtn').addEventListener('click', async () => {
       tuyaRegion: $('tuyaRegionSelect').value,
       tuyaAccessId: $('tuyaAccessIdInput').value.trim(),
       tuyaAccessSecret: $('tuyaAccessSecretInput').value.trim(),
-      tuyaDeviceId: $('tuyaDeviceIdInput').value.trim()
+      tuyaDeviceId: $('tuyaDeviceIdInput').value.trim(),
+      tuyaSwitchCode: $('tuyaSwitchCodeSelect').value
     });
     $('tuyaAccessSecretInput').value = '';
     $('plugModal').classList.add('hidden');
