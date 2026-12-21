@@ -1,7 +1,7 @@
 {
   "name": "Cloud Rig",
   "author": "Safak",
-  "flags": [],
+  "flags": ["root"],
   "api_version": 1,
   "publish": {
     "tags": ["streaming", "moonlight", "wol", "utility"],

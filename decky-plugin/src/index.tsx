@@ -11,7 +11,7 @@ import { callable, definePlugin, toaster } from "@decky/api";
 import { CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { FaCloud, FaPowerOff, FaRedo, FaShieldAlt, FaSyncAlt, FaTimes } from "react-icons/fa";
 
-const PLUGIN_VERSION = "1.4.2";
+const PLUGIN_VERSION = "1.4.3";
 
 interface RigSettings {
   lanIp: string;
