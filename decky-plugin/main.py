@@ -15,7 +15,7 @@ from typing import Any
 
 import decky
 
-PLUGIN_VERSION = "1.2.0"
+PLUGIN_VERSION = "1.3.0"
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "lanIp": "192.168.1.111",
@@ -206,9 +206,9 @@ class Plugin:
                     "stream": snap.get("stream") or {},
                     "services": snap.get("services") or {},
                     "watchdog": data.get("watchdog") or {},
-                    "activeProfileId": data.get("activeProfileId", "deck-oled-native"),
+                    "smartPlug": data.get("smartPlug") or {},
                     "powerPlan": snap.get("powerPlan", "balanced"),
-                    "processes": [p for p in (snap.get("processes") or []) if not p.get("protected")][:4],
+                    "processes": [p for p in (snap.get("processes") or []) if not p.get("protected")][:15],
                     "error": None,
                 }
             except Exception as exc:
@@ -339,6 +339,29 @@ class Plugin:
 
             # Fallback: try via rig-panel if online
             _, data = self._authed_request_sync("/api/smartplug/action", method="POST", body={"action": "cycle"})
+            return data
+
+        try:
+            return await asyncio.to_thread(_run)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    async def smart_plug_action(self, action: str) -> dict[str, Any]:
+        if action not in {"on", "off", "cycle"}:
+            return {"ok": False, "error": f"Gecersiz priz komutu: {action}"}
+
+        def _run() -> dict[str, Any]:
+            _, data = self._authed_request_sync("/api/smartplug/action", method="POST", body={"action": action})
+            return data
+
+        try:
+            return await asyncio.to_thread(_run)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    async def close_game(self) -> dict[str, Any]:
+        def _run() -> dict[str, Any]:
+            _, data = self._authed_request_sync("/api/power/close-game", method="POST", body={})
             return data
 
         try:
