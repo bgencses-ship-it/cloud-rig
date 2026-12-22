@@ -55,6 +55,10 @@
           <span id="sysSub" class="kpi-sub tabular">CPU --% • RAM -- GB</span>
         </div>
       </div>
+      <div class="stat-strip tabular">
+        <span id="netSpeedText" class="stat-pill">Ağ: ↓ 0.0 MB/s</span>
+        <span id="disksText" class="stat-pill">Disk: --</span>
+      </div>
       <div class="chart-box">
         <div class="card-head">
           <span id="gpuName" class="muted">NVIDIA GPU</span>
@@ -68,7 +72,10 @@
     <section class="card">
       <div class="card-head">
         <h2 class="card-title">Güç &amp; Oyun Kontrolü</h2>
-        <button id="mockToggleBtn" class="btn-top hidden" type="button">Stream Simüle</button>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <button id="openScreenBtn" class="btn-top" type="button">Ekranı Gör</button>
+          <button id="mockToggleBtn" class="btn-top hidden" type="button">Stream Simüle</button>
+        </div>
       </div>
       <div class="action-grid">
         <button class="btn-amber" data-confirm-action="close-game" data-confirm-label="Çalışan oyunu kapatmak istediğinize emin misiniz?" type="button">Oyunu Kapat</button>
@@ -126,6 +133,13 @@
           <button data-caff="2" type="button">2s</button>
           <button data-caff="4" type="button">4s</button>
           <button data-caff="indefinite" type="button">Süresiz</button>
+        </div>
+        <div class="seg-head" style="margin-top:4px;">
+          <div>
+            <div class="seg-label">İndirme Bitince Kapat &amp; Priz Kes</div>
+            <div id="dlShutdownSub" class="muted tabular">Kapalı</div>
+          </div>
+          <button id="toggleDlShutdownSwitch" class="switch" type="button" aria-label="İndirme Bitince Kapat"></button>
         </div>
       </div>
 
@@ -200,9 +214,69 @@
     <!-- Footer Slim Event Bar -->
     <div class="log-bar span-full">
       <span id="latestLogText" class="log-latest">Sistem hazır.</span>
-      <button id="openLogsBtn" class="btn-top" type="button">Günlük</button>
+      <div style="display:flex;gap:6px;flex-shrink:0;">
+        <button id="openNotifBtn" class="btn-top" type="button">Bildirim</button>
+        <button id="openLogsBtn" class="btn-top" type="button">Günlük</button>
+      </div>
     </div>
   </main>
+
+  <!-- Modal: Live Screen Preview + Quick Keys -->
+  <div id="screenModal" class="overlay hidden">
+    <div class="modal wide">
+      <div class="card-head">
+        <h3 class="card-title">Canlı Masaüstü Önizleme</h3>
+        <div style="display:flex;gap:6px;">
+          <button id="refreshScreenBtn" class="btn-top" type="button">Yenile</button>
+          <button id="closeScreenModalBtn" class="btn-top" type="button">Kapat</button>
+        </div>
+      </div>
+      <div class="screen-frame">
+        <img id="screenPreviewImg" class="screen-img hidden" alt="Safak-PC Ekran Görüntüsü">
+        <span id="screenStatusText" class="muted">Ekran görüntüsü alınıyor...</span>
+      </div>
+      <div class="key-grid">
+        <button class="btn-soft" data-send-key="enter" type="button">Enter</button>
+        <button class="btn-soft" data-send-key="esc" type="button">Esc</button>
+        <button class="btn-soft" data-send-key="space" type="button">Space</button>
+        <button class="btn-rose" data-send-key="alt_f4" type="button">Alt+F4</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Push Notifications (ntfy / Telegram) -->
+  <div id="notifModal" class="overlay hidden">
+    <div class="modal">
+      <div class="card-head">
+        <h3 class="card-title">iPhone Bildirimleri</h3>
+        <button id="closeNotifModalBtn" class="btn-top" type="button">Kapat</button>
+      </div>
+      <div class="seg-head">
+        <span class="seg-label">Bildirimler Aktif</span>
+        <button id="toggleNotifSwitch" class="switch" type="button" aria-label="Bildirimler Aktif"></button>
+      </div>
+      <select id="notifModeSelect" class="field">
+        <option value="ntfy">ntfy.sh (Ücretsiz, Hesapsız iPhone App)</option>
+        <option value="telegram">Telegram Bot</option>
+      </select>
+      <div id="ntfyFields" class="app-list">
+        <input id="ntfyTopicInput" class="field" type="text" placeholder="Konu adı (ör. cloudrig-safak-9421)">
+        <p class="muted" style="margin:0;font-size:0.74rem;">iPhone'da ücretsiz <strong>ntfy</strong> uygulamasını indirip bu konu adına abone olman yeterli.</p>
+      </div>
+      <div id="telegramFields" class="app-list hidden">
+        <input id="tgBotTokenInput" class="field" type="password" placeholder="Telegram Bot Token">
+        <input id="tgChatIdInput" class="field" type="text" placeholder="Telegram Chat ID">
+      </div>
+      <div class="seg-head">
+        <span class="seg-label">GPU Sıcaklık Uyarı Eşiği (°C)</span>
+        <input id="gpuTempThresholdInput" class="field" style="width:82px;text-align:center;" type="number" min="65" max="95" value="84">
+      </div>
+      <div class="action-grid">
+        <button id="testNotifBtn" class="btn-soft" type="button">Test Gönder</button>
+        <button id="saveNotifBtn" class="btn-cyan" type="button">Kaydet</button>
+      </div>
+    </div>
+  </div>
 
   <!-- Modal: All Running Apps (Searchable) -->
   <div id="appsModal" class="overlay hidden">

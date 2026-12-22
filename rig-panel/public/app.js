@@ -378,6 +378,16 @@ function renderState(state) {
   $('sysSub').textContent = `CPU ${cpu.loadPct ?? 0}% • RAM ${ramUsed} GB`;
   $('gpuName').textContent = gpu.name || 'NVIDIA GPU';
 
+  // Live download speed & free disk space
+  const downMBs = Number(snapshot.network?.downMBs ?? 0);
+  const upMBs = Number(snapshot.network?.upMBs ?? 0);
+  $('netSpeedText').textContent = `Ağ: ↓ ${downMBs.toFixed(1)} MB/s • ↑ ${upMBs.toFixed(1)} MB/s`;
+  $('netSpeedText').classList.toggle('active', downMBs >= 1.5);
+  const disks = snapshot.disks || [];
+  $('disksText').textContent = disks.length
+    ? `Disk: ${disks.map((d) => `${d.drive} ${d.freeGb} GB boş`).join(' • ')}`
+    : 'Disk: --';
+
   renderSparkline(history);
 
   // Power Plan segmented control
@@ -426,6 +436,24 @@ function renderState(state) {
       const isMatch = v === activeCaff || (activeCaff === '3' && v === '4');
       b.classList.toggle('active', isMatch);
     });
+
+    const dl = watchdog.downloadShutdown;
+    if (dl) {
+      $('toggleDlShutdownSwitch').classList.toggle('on', Boolean(dl.enabled));
+      if (dl.enabled) {
+        if (downMBs >= 1.5) {
+          $('dlShutdownSub').textContent = `İndirme izleniyor • ↓ ${downMBs.toFixed(1)} MB/s`;
+        } else if (dl.remainingSec !== null) {
+          const rm = Math.floor(dl.remainingSec / 60);
+          const rs = dl.remainingSec % 60;
+          $('dlShutdownSub').textContent = `Trafik durdu • ${rm}dk ${rs}sn sonra kapanacak`;
+        } else {
+          $('dlShutdownSub').textContent = 'Aktif (indirme bekleniyor)';
+        }
+      } else {
+        $('dlShutdownSub').textContent = 'Kapalı';
+      }
+    }
   }
 
   // Task Manager (Top 5 clean rows — zero scroll)
@@ -503,6 +531,19 @@ function renderState(state) {
     if (document.activeElement !== $('tuyaSwitchCodeSelect')) $('tuyaSwitchCodeSelect').value = sp.tuyaSwitchCode || 'switch_1';
     $('webhookFields').classList.toggle('hidden', sp.mode === 'tuya_cloud');
     $('tuyaFields').classList.toggle('hidden', sp.mode !== 'tuya_cloud');
+  }
+
+  // Notifications state
+  const notif = state.notifications;
+  if (notif) {
+    $('openNotifBtn').textContent = notif.enabled ? 'Bildirim • Açık' : 'Bildirim';
+    $('toggleNotifSwitch').classList.toggle('on', Boolean(notif.enabled));
+    if (document.activeElement !== $('notifModeSelect')) $('notifModeSelect').value = notif.mode || 'ntfy';
+    if (document.activeElement !== $('ntfyTopicInput')) $('ntfyTopicInput').value = notif.ntfyTopic || '';
+    if (document.activeElement !== $('tgChatIdInput')) $('tgChatIdInput').value = notif.telegramChatId || '';
+    if (document.activeElement !== $('gpuTempThresholdInput')) $('gpuTempThresholdInput').value = String(notif.gpuTempThreshold || 84);
+    $('ntfyFields').classList.toggle('hidden', notif.mode === 'telegram');
+    $('telegramFields').classList.toggle('hidden', notif.mode !== 'telegram');
   }
 
   // GitHub Repo & Latest Log
@@ -658,6 +699,112 @@ $('toggleAutoHealSwitch').addEventListener('click', async () => {
 $('toggleAutoHealTsSwitch').addEventListener('click', async () => {
   try {
     await apiPost('/api/watchdog', { autoHealTailscale: !(currentState?.watchdog?.autoHealTailscale) });
+    await loadInitialState();
+  } catch (err) { showToast(err.message); }
+});
+
+$('toggleDlShutdownSwitch').addEventListener('click', async () => {
+  try {
+    const nextEnabled = !(currentState?.watchdog?.downloadShutdown?.enabled);
+    await apiPost('/api/watchdog/download-shutdown', { enabled: nextEnabled });
+    showToast(nextEnabled ? 'İndirme bitince PC + Priz otomatik kapanacak.' : 'İndirme bitince kapatma iptal edildi.');
+    await loadInitialState();
+  } catch (err) { showToast(err.message); }
+});
+
+// Live Screen Preview & Quick Keys
+let lastScreenBlobUrl = null;
+async function loadScreenCapture() {
+  const img = $('screenPreviewImg');
+  const txt = $('screenStatusText');
+  txt.classList.remove('hidden');
+  txt.textContent = 'Ekran görüntüsü alınıyor...';
+  try {
+    const res = await fetch(`/api/screen/capture?ts=${Date.now()}`);
+    if (res.status === 401) {
+      $('screenModal').classList.add('hidden');
+      showLoginOverlay('Oturum süresi doldu.');
+      return;
+    }
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || `HTTP ${res.status}`);
+    }
+    const blob = await res.blob();
+    if (lastScreenBlobUrl) URL.revokeObjectURL(lastScreenBlobUrl);
+    lastScreenBlobUrl = URL.createObjectURL(blob);
+    img.src = lastScreenBlobUrl;
+    img.classList.remove('hidden');
+    txt.classList.add('hidden');
+  } catch (err) {
+    img.classList.add('hidden');
+    txt.classList.remove('hidden');
+    txt.textContent = err.message || 'Ekran görüntüsü alınamadı.';
+  }
+}
+
+$('openScreenBtn').addEventListener('click', () => {
+  $('screenModal').classList.remove('hidden');
+  loadScreenCapture();
+});
+$('refreshScreenBtn').addEventListener('click', loadScreenCapture);
+$('closeScreenModalBtn').addEventListener('click', () => $('screenModal').classList.add('hidden'));
+
+document.querySelectorAll('[data-send-key]').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const key = btn.dataset.sendKey;
+    try {
+      const res = await apiPost('/api/screen/key', { key });
+      showToast(res.message);
+      setTimeout(loadScreenCapture, 1200);
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+});
+
+// Notifications Modal
+$('openNotifBtn').addEventListener('click', () => $('notifModal').classList.remove('hidden'));
+$('closeNotifModalBtn').addEventListener('click', () => $('notifModal').classList.add('hidden'));
+$('notifModeSelect').addEventListener('change', (e) => {
+  const isTg = e.target.value === 'telegram';
+  $('ntfyFields').classList.toggle('hidden', isTg);
+  $('telegramFields').classList.toggle('hidden', !isTg);
+});
+$('toggleNotifSwitch').addEventListener('click', async () => {
+  try {
+    await apiPost('/api/notifications', { enabled: !(currentState?.notifications?.enabled) });
+    await loadInitialState();
+  } catch (err) { showToast(err.message); }
+});
+$('saveNotifBtn').addEventListener('click', async () => {
+  try {
+    await apiPost('/api/notifications', {
+      mode: $('notifModeSelect').value,
+      ntfyTopic: $('ntfyTopicInput').value.trim(),
+      telegramBotToken: $('tgBotTokenInput').value.trim(),
+      telegramChatId: $('tgChatIdInput').value.trim(),
+      gpuTempThreshold: Number($('gpuTempThresholdInput').value) || 84
+    });
+    $('tgBotTokenInput').value = '';
+    $('notifModal').classList.add('hidden');
+    await loadInitialState();
+    showToast('Bildirim ayarları kaydedildi.');
+  } catch (err) { showToast(err.message); }
+});
+$('testNotifBtn').addEventListener('click', async () => {
+  try {
+    // Save current inputs before testing so user doesn't have to click twice
+    await apiPost('/api/notifications', {
+      enabled: true,
+      mode: $('notifModeSelect').value,
+      ntfyTopic: $('ntfyTopicInput').value.trim(),
+      telegramBotToken: $('tgBotTokenInput').value.trim(),
+      telegramChatId: $('tgChatIdInput').value.trim(),
+      gpuTempThreshold: Number($('gpuTempThresholdInput').value) || 84
+    });
+    const res = await apiPost('/api/notifications/test');
+    showToast(res.message || 'Test bildirimi gönderildi!');
     await loadInitialState();
   } catch (err) { showToast(err.message); }
 });

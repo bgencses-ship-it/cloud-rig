@@ -11,7 +11,7 @@ import { callable, definePlugin, toaster } from "@decky/api";
 import { CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { FaCloud, FaPowerOff, FaRedo, FaShieldAlt, FaSyncAlt, FaTimes } from "react-icons/fa";
 
-const PLUGIN_VERSION = "1.4.3";
+const PLUGIN_VERSION = "1.5.0";
 
 interface RigSettings {
   lanIp: string;
@@ -49,6 +49,15 @@ interface RigStatus {
     ramUsedMb?: number;
     ramTotalMb?: number;
   };
+  network?: {
+    downMBs?: number;
+    upMBs?: number;
+  };
+  disks?: Array<{
+    drive: string;
+    freeGb: number;
+    totalGb: number;
+  }>;
   stream?: {
     activeSession?: boolean;
   };
@@ -72,6 +81,10 @@ interface RigStatus {
     caffeinate?: {
       active?: boolean;
       indefinite?: boolean;
+      remainingSec?: number | null;
+    };
+    downloadShutdown?: {
+      enabled?: boolean;
       remainingSec?: number | null;
     };
   };
@@ -99,6 +112,7 @@ const terminateStream = callable<[], { ok: boolean; message?: string; error?: st
 const setPowerPlan = callable<[plan: string], { ok: boolean; message?: string; error?: string }>("set_power_plan");
 const restartService = callable<[serviceKey: string], { ok: boolean; message?: string; error?: string }>("restart_service");
 const setCaffeinate = callable<[mode: string, hours: number], { ok: boolean; error?: string }>("set_caffeinate");
+const setDownloadShutdown = callable<[enabled: boolean], { ok: boolean; error?: string }>("set_download_shutdown");
 const setWatchdog = callable<[enabled: boolean, idleMinutes: number, autoHeal: boolean, autoHealTs: boolean], { ok: boolean; error?: string }>("set_watchdog");
 const killProcess = callable<[pid: number], { ok: boolean; message?: string; error?: string }>("kill_process");
 const smartPlugAction = callable<[action: string], { ok: boolean; message?: string; error?: string }>("smart_plug_action");
@@ -375,6 +389,7 @@ function Content() {
         </PanelSectionRow>
 
         {status?.online && gpu ? (
+          <>
           <PanelSectionRow>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 7, width: "100%" }}>
               <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 11, padding: "8px 10px" }}>
@@ -418,6 +433,34 @@ function Content() {
               </div>
             </div>
           </PanelSectionRow>
+          <PanelSectionRow>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                gap: 6,
+                padding: "6px 10px",
+                background: C.surface,
+                border: `1px solid ${C.border}`,
+                borderRadius: 9,
+                fontSize: 10.5,
+                color: C.soft,
+                fontVariantNumeric: "tabular-nums",
+                width: "100%",
+                boxSizing: "border-box",
+              }}
+            >
+              <span style={{ color: (status.network?.downMBs ?? 0) >= 1.5 ? C.cyan : C.soft }}>
+                {`↓ ${(status.network?.downMBs ?? 0).toFixed(1)} MB/s`}
+              </span>
+              <span style={{ color: C.muted }}>
+                {status.disks && status.disks.length > 0
+                  ? status.disks.slice(0, 2).map((d) => `${d.drive} ${d.freeGb}GB`).join(" · ")
+                  : "Disk --"}
+              </span>
+            </div>
+          </PanelSectionRow>
+          </>
         ) : (
           <>
             <PanelSectionRow>
@@ -642,6 +685,25 @@ function Content() {
                   ))}
                 </Focusable>
               </div>
+            </PanelSectionRow>
+
+            <PanelSectionRow>
+              <ToggleField
+                label="İndirme Bitince Kapat"
+                description={
+                  status.watchdog?.downloadShutdown?.enabled
+                    ? ((status.network?.downMBs ?? 0) >= 1.5
+                        ? `İzleniyor · ↓ ${(status.network?.downMBs ?? 0).toFixed(1)} MB/s`
+                        : "İndirme bitince PC + Priz kapanır")
+                    : "Bitişte PC + Priz 2'yi kes"
+                }
+                checked={Boolean(status.watchdog?.downloadShutdown?.enabled)}
+                onChange={async (checked) => {
+                  await setDownloadShutdown(checked);
+                  notify("İndirme Takibi", checked ? "Bitince PC + Priz kapanacak." : "İptal edildi.");
+                  await refresh();
+                }}
+              />
             </PanelSectionRow>
 
             <PanelSectionRow>

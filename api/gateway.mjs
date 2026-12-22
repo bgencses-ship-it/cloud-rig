@@ -293,6 +293,17 @@ async function handle(request) {
       body: bodyText || undefined,
       signal: AbortSignal.timeout(timeoutMs)
     });
+    const contentType = upstreamRes.headers.get('content-type') || '';
+    if (contentType.startsWith('image/')) {
+      const buf = await upstreamRes.arrayBuffer();
+      return new Response(buf, {
+        status: upstreamRes.status,
+        headers: {
+          'Content-Type': contentType,
+          'Cache-Control': 'no-store'
+        }
+      });
+    }
     const text = await upstreamRes.text();
     let parsed;
     try {

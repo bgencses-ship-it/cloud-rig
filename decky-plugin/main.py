@@ -20,7 +20,7 @@ from typing import Any
 
 import decky
 
-PLUGIN_VERSION = "1.4.3"
+PLUGIN_VERSION = "1.5.0"
 
 
 def _ssl_context() -> ssl.SSLContext:
@@ -340,6 +340,8 @@ class Plugin:
                     "hostName": snap.get("hostName", "Safak-PC"),
                     "gpu": snap.get("gpu") or {},
                     "cpu": snap.get("cpu") or {},
+                    "network": snap.get("network") or {},
+                    "disks": snap.get("disks") or [],
                     "stream": snap.get("stream") or {},
                     "services": snap.get("services") or {},
                     "watchdog": data.get("watchdog") or {},
@@ -436,6 +438,20 @@ class Plugin:
         def _run() -> dict[str, Any]:
             payload: dict[str, Any] = {"mode": mode} if mode in ("off", "indefinite") else {"hours": hours}
             _, data = self._authed_request_sync("/api/caffeinate", method="POST", body=payload)
+            return data
+
+        try:
+            return await asyncio.to_thread(_run)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    async def set_download_shutdown(self, enabled: bool) -> dict[str, Any]:
+        def _run() -> dict[str, Any]:
+            _, data = self._authed_request_sync(
+                "/api/watchdog/download-shutdown",
+                method="POST",
+                body={"enabled": bool(enabled)},
+            )
             return data
 
         try:

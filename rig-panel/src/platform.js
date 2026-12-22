@@ -167,8 +167,14 @@ function createMockAdapter() {
           lanIp: '192.168.1.150',
           tailscaleIp: '100.84.12.42',
           tailscaleOnline: services.tailscale.running,
-          mac: 'AA:BB:CC:DD:EE:FF'
+          mac: 'AA:BB:CC:DD:EE:FF',
+          downMBs: streamActive ? Number((1.4 + Math.abs(wave) * 1.2).toFixed(1)) : Number((42.5 + wave * 6.5).toFixed(1)),
+          upMBs: streamActive ? Number((14.2 + wave * 2.1).toFixed(1)) : 0.6
         },
+        disks: [
+          { drive: 'C:', freeGb: 248, totalGb: 930 },
+          { drive: 'D:', freeGb: 612, totalGb: 1862 }
+        ],
         services: {
           streaming: {
             serverName: services.streaming.displayName,
@@ -282,14 +288,77 @@ function createMockAdapter() {
     },
     setMockServiceRunning(key, running) {
       if (services[key]) services[key].running = Boolean(running);
+    },
+    async captureScreen() {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540"><rect width="960" height="540" fill="#0b0e14"/><text x="480" y="260" fill="#38bdf8" font-family="sans-serif" font-size="28" text-anchor="middle">CLOUD-RIG-MOCK • Canlı Masaüstü Önizleme</text><text x="480" y="302" fill="#7c879b" font-family="sans-serif" font-size="16" text-anchor="middle">${new Date().toLocaleTimeString('tr-TR')}</text></svg>`;
+      return { contentType: 'image/svg+xml', buffer: Buffer.from(svg, 'utf8') };
+    },
+    async sendKey(key) {
+      const allowed = new Set(['enter', 'esc', 'space', 'alt_f4']);
+      if (!allowed.has(key)) throw new Error(`Geçersiz tuş: ${key}`);
+      return { ok: true, key, simulated: true, message: `${key.toUpperCase()} tuşu gönderildi (Simülasyon).` };
     }
   };
 }
 
 function createWindowsAdapter() {
   let prevCpu = getCpuTimes();
+  let prevNetStats = null;
+  let cachedDisks = [];
+  let lastDiskQueryMs = 0;
   let detectedStreamingService = null;
   const nvidiaSmiPath = findNvidiaSmiPath();
+
+  async function queryNetworkSpeed() {
+    const psScript = `
+      $s = Get-NetAdapterStatistics -ErrorAction SilentlyContinue | Where-Object { $_.ReceivedBytes -gt 0 -and $_.Name -notmatch 'Tailscale|Loopback' }
+      $rx = ($s | Measure-Object ReceivedBytes -Sum).Sum
+      $tx = ($s | Measure-Object SentBytes -Sum).Sum
+      [PSCustomObject]@{ rx = [double]$rx; tx = [double]$tx } | ConvertTo-Json -Compress
+    `;
+    try {
+      const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-Command', psScript], { timeout: 3000 });
+      const parsed = JSON.parse(stdout.trim() || '{}');
+      const now = Date.now();
+      const rx = Number(parsed.rx) || 0;
+      const tx = Number(parsed.tx) || 0;
+      let downMBs = 0;
+      let upMBs = 0;
+      if (prevNetStats && now > prevNetStats.ts && rx >= prevNetStats.rx && tx >= prevNetStats.tx) {
+        const dtSec = (now - prevNetStats.ts) / 1000;
+        downMBs = Number(((rx - prevNetStats.rx) / dtSec / (1024 * 1024)).toFixed(1));
+        upMBs = Number(((tx - prevNetStats.tx) / dtSec / (1024 * 1024)).toFixed(1));
+      }
+      prevNetStats = { ts: now, rx, tx };
+      return { downMBs, upMBs };
+    } catch {
+      return { downMBs: 0, upMBs: 0 };
+    }
+  }
+
+  async function queryDisks() {
+    const now = Date.now();
+    if (cachedDisks.length > 0 && now - lastDiskQueryMs < 30000) {
+      return cachedDisks;
+    }
+    const psScript = `
+      Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" | Select-Object DeviceID, @{N='FreeGb';E={[math]::Round($_.FreeSpace/1GB)}}, @{N='TotalGb';E={[math]::Round($_.Size/1GB)}} | ConvertTo-Json -Compress
+    `;
+    try {
+      const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-Command', psScript], { timeout: 4000 });
+      const raw = stdout.trim();
+      if (!raw) return cachedDisks;
+      const parsed = JSON.parse(raw);
+      const list = Array.isArray(parsed) ? parsed : [parsed];
+      cachedDisks = list
+        .filter((d) => d && d.DeviceID && d.TotalGb > 0)
+        .map((d) => ({ drive: d.DeviceID, freeGb: Number(d.FreeGb) || 0, totalGb: Number(d.TotalGb) || 0 }));
+      lastDiskQueryMs = now;
+    } catch {
+      // keep previous cache
+    }
+    return cachedDisks;
+  }
 
   async function queryNvidiaGpu() {
     try {
@@ -493,12 +562,14 @@ function createWindowsAdapter() {
       const cpuLoadPct = totalDelta > 0 ? Math.max(0, Math.min(100, Math.round((1 - idleDelta / totalDelta) * 100))) : 0;
 
       const net = detectNetworkInterfaces();
-      const [gpu, tsStatus, services, processes, powerPlan] = await Promise.all([
+      const [gpu, tsStatus, services, processes, powerPlan, netSpeed, disks] = await Promise.all([
         queryNvidiaGpu(),
         queryTailscaleStatus(net.tailscaleIp),
         queryServices(),
         queryTopProcesses(),
-        getActivePowerPlan()
+        getActivePowerPlan(),
+        queryNetworkSpeed(),
+        queryDisks()
       ]);
       const stream = await detectActiveStream(gpu);
 
@@ -520,8 +591,11 @@ function createWindowsAdapter() {
           lanIp: net.lanIp,
           tailscaleIp: tsStatus.tailscaleIp,
           tailscaleOnline: tsStatus.tailscaleOnline,
-          mac: net.mac
+          mac: net.mac,
+          downMBs: netSpeed.downMBs,
+          upMBs: netSpeed.upMBs
         },
+        disks,
         services,
         stream,
         processes,
@@ -721,6 +795,95 @@ function createWindowsAdapter() {
 
       await execFileAsync('taskkill.exe', ['/PID', String(parsedPid), '/F'], { timeout: 5000 });
       return { ok: true, pid: parsedPid, name: procName, message: `${procName} (PID ${parsedPid}) sonlandırıldı.` };
+    },
+    async captureScreen() {
+      const tmpDir = path.resolve(__dirname, '..');
+      const imgPath = path.join(tmpDir, 'tmp-screen.jpg');
+      const scriptPath = path.join(tmpDir, 'tmp-capture.ps1');
+      const capturePs = `
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+$g.Dispose()
+$maxW = 1280
+if ($bmp.Width -gt $maxW) {
+  $newH = [int]([math]::Round($bmp.Height * ($maxW / $bmp.Width)))
+  $scaled = New-Object System.Drawing.Bitmap $maxW, $newH
+  $sg = [System.Drawing.Graphics]::FromImage($scaled)
+  $sg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+  $sg.DrawImage($bmp, 0, 0, $maxW, $newH)
+  $sg.Dispose()
+  $bmp.Dispose()
+  $bmp = $scaled
+}
+$codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
+$ep = New-Object System.Drawing.Imaging.EncoderParameters(1)
+$ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]72)
+$bmp.Save('${imgPath.replace(/'/g, "''")}', $codec, $ep)
+$bmp.Dispose()
+`;
+      fs.writeFileSync(scriptPath, capturePs, 'utf8');
+      const beforeMtime = fs.existsSync(imgPath) ? fs.statSync(imgPath).mtimeMs : 0;
+
+      const runnerPs = `
+        $ErrorActionPreference = 'Stop'
+        $user = (Get-CimInstance Win32_ComputerSystem).UserName
+        if (-not $user) { throw 'Aktif Windows masaüstü oturumu bulunamadı.' }
+        $taskName = 'CloudRigScreenCap'
+        $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \`"${scriptPath.replace(/"/g, '')}\`""
+        $prin = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
+        $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+        Register-ScheduledTask -TaskName $taskName -Action $act -Principal $prin -Settings $set -Force | Out-Null
+        Start-ScheduledTask -TaskName $taskName
+      `;
+      await execFileAsync('powershell.exe', ['-NoProfile', '-Command', runnerPs], { timeout: 8000 });
+
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline) {
+        if (fs.existsSync(imgPath)) {
+          const st = fs.statSync(imgPath);
+          if (st.mtimeMs > beforeMtime && st.size > 1000) {
+            return { contentType: 'image/jpeg', buffer: fs.readFileSync(imgPath) };
+          }
+        }
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      throw new Error('Ekran görüntüsü alınamadı (aktif masaüstü oturumu kilitli olabilir).');
+    },
+    async sendKey(key) {
+      const keyMap = {
+        enter: '{ENTER}',
+        esc: '{ESC}',
+        space: ' ',
+        alt_f4: '%{F4}'
+      };
+      const seq = keyMap[key];
+      if (!seq) {
+        throw new Error(`İzin verilmeyen tuş: ${key}`);
+      }
+      const tmpDir = path.resolve(__dirname, '..');
+      const scriptPath = path.join(tmpDir, 'tmp-sendkey.ps1');
+      const keyPs = `
+Add-Type -AssemblyName System.Windows.Forms
+[System.Windows.Forms.SendKeys]::SendWait('${seq}')
+`;
+      fs.writeFileSync(scriptPath, keyPs, 'utf8');
+      const runnerPs = `
+        $ErrorActionPreference = 'Stop'
+        $user = (Get-CimInstance Win32_ComputerSystem).UserName
+        if (-not $user) { throw 'Aktif Windows oturumu bulunamadı.' }
+        $taskName = 'CloudRigKeySend'
+        $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \`"${scriptPath.replace(/"/g, '')}\`""
+        $prin = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
+        $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+        Register-ScheduledTask -TaskName $taskName -Action $act -Principal $prin -Settings $set -Force | Out-Null
+        Start-ScheduledTask -TaskName $taskName
+      `;
+      await execFileAsync('powershell.exe', ['-NoProfile', '-Command', runnerPs], { timeout: 6000 });
+      return { ok: true, key, message: `${key.toUpperCase()} tuşu gönderildi.` };
     }
   };
 }

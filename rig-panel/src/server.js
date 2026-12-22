@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAuthManager } from './auth.js';
 import { loadConfig, saveConfig } from './config.js';
+import { createNotifier } from './notifier.js';
 import { createPlatformAdapter } from './platform.js';
 import { createProfileManager } from './profiles.js';
 import { createSmartPlugManager } from './smartplug.js';
@@ -121,6 +122,7 @@ export async function createApp(options = {}) {
   const platform = options.platform || createPlatformAdapter({ mock: isMock });
   const profiles = createProfileManager({ getConfig, configPath });
   const smartPlug = createSmartPlugManager({ getConfig, configPath, isMock });
+  const notifier = createNotifier({ getConfig, configPath, isMock });
   const telemetry = createTelemetryCollector(platform, {
     pollIntervalMs: options.pollIntervalMs || 2000
   });
@@ -131,11 +133,22 @@ export async function createApp(options = {}) {
     onSleep: async () => {
       await platform.executePowerAction('sleep');
     },
+    onDownloadShutdown: async () => {
+      try {
+        await smartPlug.schedulePowerOff(35);
+      } catch {
+        // continue with safe shutdown
+      }
+      await platform.executePowerAction('shutdown');
+    },
     onRestartStreaming: async () => {
       await platform.restartService('streaming');
     },
     onRestartTailscale: async () => {
       await platform.restartService('tailscale');
+    },
+    onNotify: async (key, title, message, cooldownMs, priority) => {
+      await notifier.send(title, message, { key, cooldownMs, priority });
     }
   });
 
@@ -149,6 +162,7 @@ export async function createApp(options = {}) {
       activeProfileId: config.activeProfileId,
       watchdog: watchdog.getState(),
       smartPlug: smartPlug.getPublicConfig(),
+      notifications: notifier.getPublicConfig(),
       githubRepo: config.githubRepo || '',
       logs: watchdog.getLogs()
     };
@@ -380,6 +394,46 @@ export async function createApp(options = {}) {
           const body = await readJsonBody(req);
           const state = watchdog.updateSettings(body);
           return sendJson(res, 200, { ok: true, watchdog: state });
+        }
+
+        if (method === 'POST' && pathname === '/api/watchdog/download-shutdown') {
+          const body = await readJsonBody(req);
+          const state = watchdog.setDownloadAutoShutdown(Boolean(body?.enabled));
+          return sendJson(res, 200, { ok: true, watchdog: state });
+        }
+
+        if (method === 'GET' && pathname === '/api/screen/capture') {
+          const shot = await platform.captureScreen();
+          res.writeHead(200, {
+            'Content-Type': shot.contentType,
+            'Cache-Control': 'no-store'
+          });
+          res.end(shot.buffer);
+          return;
+        }
+
+        if (method === 'POST' && pathname === '/api/screen/key') {
+          const body = await readJsonBody(req);
+          const result = await platform.sendKey(String(body?.key || '').trim());
+          watchdog.addLog('info', result.message);
+          return sendJson(res, 200, result);
+        }
+
+        if (method === 'POST' && pathname === '/api/notifications') {
+          const body = await readJsonBody(req);
+          const updated = notifier.updateConfig(body || {});
+          watchdog.addLog('info', `Bildirim ayarları güncellendi (${updated.enabled ? updated.mode : 'Kapalı'}).`);
+          return sendJson(res, 200, { ok: true, notifications: updated });
+        }
+
+        if (method === 'POST' && pathname === '/api/notifications/test') {
+          const result = await notifier.send(
+            'Cloud Rig Test',
+            'Safak-PC bildirim bağlantısı başarıyla çalışıyor!',
+            { force: true }
+          );
+          watchdog.addLog('info', result.message || 'Test bildirimi gönderildi.');
+          return sendJson(res, 200, result);
         }
 
         if (method === 'POST' && pathname === '/api/caffeinate') {

@@ -7,11 +7,22 @@ const MAX_HEALS_IN_WINDOW = 3;
 /**
  * Manages idle auto-sleep, Caffeinate (download mode), and Apollo/Sunshine auto-healing.
  */
-export function createWatchdog({ getConfig, configPath, onSleep, onRestartStreaming, onRestartTailscale }) {
+export function createWatchdog({
+  getConfig,
+  configPath,
+  onSleep,
+  onDownloadShutdown,
+  onRestartStreaming,
+  onRestartTailscale,
+  onNotify
+}) {
   let idleSeconds = 0;
   let lastTickMs = null;
   let caffeinateUntil = null;
   let caffeinateIndefinite = false;
+  let downloadShutdownEnabled = false;
+  let sawActiveDownload = false;
+  let lowSpeedSeconds = 0;
   let consecutiveStreamDown = 0;
   let consecutiveTsDown = 0;
   let healTimestamps = [];
@@ -49,6 +60,21 @@ export function createWatchdog({ getConfig, configPath, onSleep, onRestartStream
     caffeinateUntil = nowMs + Math.round(hrs * 3600 * 1000);
     idleSeconds = 0;
     addLog('info', `İndirme Modu ${hrs} saat boyunca etkinleştirildi.`, nowMs);
+    return getState(nowMs);
+  }
+
+  function setDownloadAutoShutdown(enabled, nowMs = Date.now()) {
+    downloadShutdownEnabled = Boolean(enabled);
+    sawActiveDownload = false;
+    lowSpeedSeconds = 0;
+    if (downloadShutdownEnabled) {
+      caffeinateIndefinite = true;
+      caffeinateUntil = null;
+      idleSeconds = 0;
+      addLog('info', 'İndirme Bitince Otomatik Kapat + Priz Kes etkinleştirildi.', nowMs);
+    } else {
+      addLog('info', 'İndirme Bitince Otomatik Kapat kapatıldı.', nowMs);
+    }
     return getState(nowMs);
   }
 
@@ -107,10 +133,47 @@ export function createWatchdog({ getConfig, configPath, onSleep, onRestartStream
       if (idleSeconds >= thresholdSec) {
         idleSeconds = 0;
         addLog('warn', `Rig ${cfg.watchdog.idleMinutes} dakika boşta kaldı; otomatik uyku tetikleniyor.`, nowMs);
+        if (onNotify) {
+          onNotify('idle_sleep', 'Otomatik Uyku', `Safak-PC ${cfg.watchdog.idleMinutes} dk boşta kaldı, uyku moduna alınıyor.`, 60000).catch(() => {});
+        }
         if (onSleep) {
           await onSleep();
         }
       }
+    }
+
+    // Download-done auto shutdown + smart plug off
+    if (downloadShutdownEnabled) {
+      const downMBs = Number(snapshot?.network?.downMBs ?? 0);
+      if (downMBs >= 1.5) {
+        sawActiveDownload = true;
+        lowSpeedSeconds = 0;
+      } else if (!busy) {
+        lowSpeedSeconds += deltaSec;
+        const waitTargetSec = sawActiveDownload ? 180 : 300;
+        if (lowSpeedSeconds >= waitTargetSec) {
+          downloadShutdownEnabled = false;
+          sawActiveDownload = false;
+          lowSpeedSeconds = 0;
+          caffeinateIndefinite = false;
+          addLog('warn', 'İndirme tamamlandı; bilgisayar ve akıllı priz otomatik kapatılıyor.', nowMs);
+          if (onNotify) {
+            await onNotify('dl_done', 'İndirme Tamamlandı', 'Ağ trafiği durdu. Safak-PC ve Priz 2 otomatik kapatılıyor.', 60000, 'high').catch(() => {});
+          }
+          if (onDownloadShutdown) {
+            await onDownloadShutdown();
+          }
+        }
+      } else {
+        lowSpeedSeconds = 0;
+      }
+    }
+
+    // GPU temperature alert notification
+    const tempThreshold = Number(cfg.notifications?.gpuTempThreshold) || 84;
+    const gpuTemp = Number(snapshot?.gpu?.tempC ?? 0);
+    if (gpuTemp >= tempThreshold && onNotify) {
+      onNotify('gpu_temp', 'GPU Sıcaklık Uyarısı', `${snapshot?.gpu?.name || 'GPU'} ${gpuTemp}°C seviyesine ulaştı!`, 10 * 60 * 1000, 'high').catch(() => {});
     }
 
     // Auto-heal streaming service if installed and down for 2 consecutive ticks
@@ -128,6 +191,9 @@ export function createWatchdog({ getConfig, configPath, onSleep, onRestartStream
               try {
                 await onRestartStreaming();
                 addLog('info', `${streamSvc.serverName} otomatik olarak yeniden başlatıldı.`, nowMs);
+                if (onNotify) {
+                  onNotify('heal_stream', 'Servis Kurtarıldı', `${streamSvc.serverName} otomatik yeniden başlatıldı.`, 5 * 60 * 1000).catch(() => {});
+                }
               } catch (err) {
                 addLog('error', `${streamSvc.serverName} kurtarma başarısız: ${err.message}`, nowMs);
               }
@@ -182,6 +248,7 @@ export function createWatchdog({ getConfig, configPath, onSleep, onRestartStream
       ? Math.max(0, thresholdSec - idleSeconds)
       : null;
 
+    const dlWaitTarget = sawActiveDownload ? 180 : 300;
     return {
       enabled: cfg.watchdog.enabled,
       idleMinutes: cfg.watchdog.idleMinutes,
@@ -193,6 +260,12 @@ export function createWatchdog({ getConfig, configPath, onSleep, onRestartStream
         active: caffeinated,
         indefinite: caffeinateIndefinite,
         until: caffeinateUntil
+      },
+      downloadShutdown: {
+        enabled: downloadShutdownEnabled,
+        sawActiveDownload,
+        lowSpeedSeconds,
+        remainingSec: downloadShutdownEnabled ? Math.max(0, dlWaitTarget - lowSpeedSeconds) : null
       }
     };
   }
@@ -200,6 +273,7 @@ export function createWatchdog({ getConfig, configPath, onSleep, onRestartStream
   return {
     evaluate,
     setCaffeinate,
+    setDownloadAutoShutdown,
     updateSettings,
     getState,
     addLog,

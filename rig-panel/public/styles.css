@@ -303,6 +303,64 @@ button:disabled {
   margin-top: 6px;
 }
 
+.stat-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  font-size: 0.78rem;
+  color: var(--text-soft);
+}
+
+.stat-pill {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.stat-pill.active {
+  color: var(--cyan);
+  font-weight: 600;
+}
+
+.screen-frame {
+  width: 100%;
+  min-height: 190px;
+  background: #05070b;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.screen-img {
+  width: 100%;
+  height: auto;
+  display: block;
+  object-fit: contain;
+}
+
+.key-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.key-grid button {
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 6px;
+  font-size: 0.8rem;
+}
+
 /* Action Button Grid — Balanced 2-Column */
 .action-grid {
   display: grid;
