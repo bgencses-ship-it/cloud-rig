@@ -158,7 +158,7 @@ async function checkUpstreamHealth() {
     const res = await fetch(`${base}/api/health`, {
       method: 'GET',
       headers,
-      signal: AbortSignal.timeout(3000)
+      signal: AbortSignal.timeout(6000)
     });
     if (!res.ok) return { online: false, configured: true };
     const data = await res.json();

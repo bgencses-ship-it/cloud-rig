@@ -83,6 +83,26 @@ function showOfflineOverlay(customStatus = '') {
   $('offlineLogoutBtn').classList.toggle('hidden', !isCloudMode);
   $('offlineLocalMacRow').classList.toggle('hidden', isCloudMode && hasCloudPlug);
 
+  // Passive background check every 8s in cloud mode so offline screen auto-recovers once Funnel DNS propagates
+  if (isCloudMode && !wakePollTimer) {
+    wakePollTimer = setInterval(async () => {
+      if (document.hidden || $('offlineOverlay').classList.contains('hidden')) return;
+      try {
+        const res = await fetch('/api/auth/me');
+        const data = await res.json();
+        if (data.authenticated && data.online) {
+          clearInterval(wakePollTimer);
+          wakePollTimer = null;
+          showDashboard();
+          await loadInitialState();
+          startLiveUpdates();
+        }
+      } catch {
+        // stay on offline overlay
+      }
+    }, 8000);
+  }
+
   $('offlineMacText').textContent = localStorage.getItem('rig_mac') || 'F0:2F:74:34:F6:57';
   const cachedWebhook = localStorage.getItem('rig_plug_webhook');
   $('offlinePlugWakeBtn').classList.toggle('hidden', isCloudMode || !cachedWebhook);
@@ -112,9 +132,21 @@ function startLiveUpdates() {
 
 function startWakeReconnectPolling() {
   if (wakePollTimer) clearInterval(wakePollTimer);
+  // Wait 20s before first Funnel probe so Vercel DNS does not negative-cache NXDOMAIN while PC is still booting
+  let countdown = 20;
   let attempts = 0;
-  wakePollTimer = setInterval(async () => {
+  $('offlineStatusText').textContent = `Priz açıldı, Safak-PC başlatılıyor (${countdown} sn)...`;
+  const tick = async () => {
+    if (countdown > 0) {
+      countdown -= 1;
+      if (countdown > 0) {
+        $('offlineStatusText').textContent = `Priz açıldı, Safak-PC başlatılıyor (${countdown} sn)...`;
+        return;
+      }
+      $('offlineStatusText').textContent = 'Safak-PC bağlantısı bekleniyor...';
+    }
     attempts += 1;
+    if (attempts % 4 !== 1) return; // check every 4 seconds
     try {
       const res = await fetch('/api/auth/me');
       const data = await res.json();
@@ -125,7 +157,7 @@ function startWakeReconnectPolling() {
         await loadInitialState();
         startLiveUpdates();
         showToast('Safak-PC çevrimiçi oldu!');
-      } else if (attempts >= 45) {
+      } else if (attempts >= 180) {
         clearInterval(wakePollTimer);
         wakePollTimer = null;
         $('offlineStatusText').textContent = 'PC henüz yanıt vermedi. Tekrar Kontrol Et veya 10sn Sıfırla deneyin.';
@@ -133,7 +165,8 @@ function startWakeReconnectPolling() {
     } catch {
       // keep polling
     }
-  }, 2500);
+  };
+  wakePollTimer = setInterval(tick, 1000);
 }
 
 function renderPinDisplay() {
