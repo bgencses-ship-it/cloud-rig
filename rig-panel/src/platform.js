@@ -797,10 +797,11 @@ function createWindowsAdapter() {
       return { ok: true, pid: parsedPid, name: procName, message: `${procName} (PID ${parsedPid}) sonlandırıldı.` };
     },
     async captureScreen() {
-      const tmpDir = path.resolve(__dirname, '..');
-      const imgPath = path.join(tmpDir, 'tmp-screen.jpg');
-      const errPath = path.join(tmpDir, 'tmp-capture.err');
-      const scriptPath = path.join(tmpDir, 'tmp-capture.ps1');
+      const tmpDir = path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'CloudRig');
+      fs.mkdirSync(tmpDir, { recursive: true });
+      const imgPath = path.join(tmpDir, 'screen.jpg');
+      const errPath = path.join(tmpDir, 'screen.err');
+      const scriptPath = path.join(tmpDir, 'capture.ps1');
       const capturePs = `
 $ErrorActionPreference = 'Stop'
 try {
@@ -855,14 +856,14 @@ try {
         $taskName = 'CloudRigScreenCap'
         $arg = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + '${scriptPath.replace(/'/g, "''")}' + '"'
         $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg
-        $prin = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive
+        $prin = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
         $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
         Register-ScheduledTask -TaskName $taskName -Action $act -Principal $prin -Settings $set -Force | Out-Null
         Start-ScheduledTask -TaskName $taskName
       `;
       await execFileAsync('powershell.exe', ['-NoProfile', '-Command', runnerPs], { timeout: 8000 });
 
-      const deadline = Date.now() + 5000;
+      const deadline = Date.now() + 6000;
       while (Date.now() < deadline) {
         if (fs.existsSync(errPath)) {
           const errMsg = fs.readFileSync(errPath, 'utf8').trim();
@@ -894,8 +895,9 @@ try {
       if (!seq) {
         throw new Error(`İzin verilmeyen tuş: ${key}`);
       }
-      const tmpDir = path.resolve(__dirname, '..');
-      const scriptPath = path.join(tmpDir, 'tmp-sendkey.ps1');
+      const tmpDir = path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'CloudRig');
+      fs.mkdirSync(tmpDir, { recursive: true });
+      const scriptPath = path.join(tmpDir, 'sendkey.ps1');
       const keyPs = `
 Add-Type -AssemblyName System.Windows.Forms
 [System.Windows.Forms.SendKeys]::SendWait('${seq}')
