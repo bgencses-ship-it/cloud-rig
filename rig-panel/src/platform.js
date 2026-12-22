@@ -841,9 +841,12 @@ try {
 
       const runnerPs = `
         $ErrorActionPreference = 'Stop'
+        $vbsPath = '${path.join(tmpDir, 'capture.vbs').replace(/'/g, "''")}'
+        $vbs = 'CreateObject("WScript.Shell").Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -File ""${scriptPath.replace(/'/g, "''")}""", 0, False'
+        [System.IO.File]::WriteAllText($vbsPath, $vbs)
         $taskName = 'CloudRigScreenCap'
-        $arg = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + '${scriptPath.replace(/'/g, "''")}' + '"'
-        $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg
+        $arg = '//B //Nologo "' + $vbsPath + '"'
+        $act = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument $arg
         $prin = New-ScheduledTaskPrincipal -GroupId 'BUILTIN\\Users' -RunLevel Highest
         $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
         Register-ScheduledTask -TaskName $taskName -Action $act -Principal $prin -Settings $set -Force | Out-Null
@@ -916,9 +919,12 @@ public class KeyInject {
       fs.writeFileSync(scriptPath, keyPs, 'utf8');
       const runnerPs = `
         $ErrorActionPreference = 'Stop'
+        $vbsPath = '${path.join(tmpDir, 'sendkey.vbs').replace(/'/g, "''")}'
+        $vbs = 'CreateObject("WScript.Shell").Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -File ""${scriptPath.replace(/'/g, "''")}""", 0, False'
+        [System.IO.File]::WriteAllText($vbsPath, $vbs)
         $taskName = 'CloudRigKeySend'
-        $arg = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + '${scriptPath.replace(/'/g, "''")}' + '"'
-        $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg
+        $arg = '//B //Nologo "' + $vbsPath + '"'
+        $act = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument $arg
         $prin = New-ScheduledTaskPrincipal -GroupId 'BUILTIN\\Users' -RunLevel Highest
         $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
         Register-ScheduledTask -TaskName $taskName -Action $act -Principal $prin -Settings $set -Force | Out-Null
