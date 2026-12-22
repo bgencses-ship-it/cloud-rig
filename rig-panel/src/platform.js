@@ -878,22 +878,40 @@ try {
       throw new Error(`Ekran görüntüsü alınamadı (oturum kilitli veya aktif ekran kapalı olabilir).${diag}`);
     },
     async sendKey(key) {
-      const keyMap = {
-        enter: '{ENTER}',
-        esc: '{ESC}',
-        space: ' ',
-        alt_f4: '%{F4}'
+      const keyDefs = {
+        enter: { vk: 0x0D, alt: false },
+        esc: { vk: 0x1B, alt: false },
+        space: { vk: 0x20, alt: false },
+        alt_f4: { vk: 0x73, alt: true }
       };
-      const seq = keyMap[key];
-      if (!seq) {
+      const def = keyDefs[key];
+      if (!def) {
         throw new Error(`İzin verilmeyen tuş: ${key}`);
       }
       const tmpDir = path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'CloudRig');
       fs.mkdirSync(tmpDir, { recursive: true });
       const scriptPath = path.join(tmpDir, 'sendkey.ps1');
       const keyPs = `
-Add-Type -AssemblyName System.Windows.Forms
-[System.Windows.Forms.SendKeys]::SendWait('${seq}')
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Threading;
+public class KeyInject {
+  [DllImport("user32.dll")] static extern uint MapVirtualKey(uint uCode, uint uMapType);
+  [DllImport("user32.dll")] static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+  const uint KEYEVENTF_KEYUP = 0x0002;
+  public static void Tap(byte vk, bool withAlt) {
+    byte altScan = (byte)MapVirtualKey(0x12, 0);
+    byte scan = (byte)MapVirtualKey(vk, 0);
+    if (withAlt) { keybd_event(0x12, altScan, 0, UIntPtr.Zero); Thread.Sleep(40); }
+    keybd_event(vk, scan, 0, UIntPtr.Zero);
+    Thread.Sleep(60);
+    keybd_event(vk, scan, KEYEVENTF_KEYUP, UIntPtr.Zero);
+    if (withAlt) { Thread.Sleep(40); keybd_event(0x12, altScan, KEYEVENTF_KEYUP, UIntPtr.Zero); }
+  }
+}
+"@
+[KeyInject]::Tap(${def.vk}, $${def.alt ? 'true' : 'false'})
 `;
       fs.writeFileSync(scriptPath, keyPs, 'utf8');
       const runnerPs = `
