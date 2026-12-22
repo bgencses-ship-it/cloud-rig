@@ -2,6 +2,12 @@ const $ = (id) => document.getElementById(id);
 
 let pinBuffer = '';
 let eventSource = null;
+let cloudPollTimer = null;
+let wakePollTimer = null;
+let cloudMissCount = 0;
+let isCloudMode = false;
+let hasCloudPlug = false;
+let cloudSwitchCode = 'switch_2';
 let currentState = null;
 let pendingConfirmFn = null;
 let toastTimer = null;
@@ -31,7 +37,23 @@ async function apiPost(url, body = {}) {
   return data;
 }
 
+function stopLiveTimers() {
+  if (eventSource) {
+    eventSource.close();
+    eventSource = null;
+  }
+  if (cloudPollTimer) {
+    clearInterval(cloudPollTimer);
+    cloudPollTimer = null;
+  }
+  if (wakePollTimer) {
+    clearInterval(wakePollTimer);
+    wakePollTimer = null;
+  }
+}
+
 function showLoginOverlay(msg = '') {
+  stopLiveTimers();
   $('loginOverlay').classList.remove('hidden');
   $('offlineOverlay').classList.add('hidden');
   $('dashboard').classList.add('hidden');
@@ -40,29 +62,78 @@ function showLoginOverlay(msg = '') {
   $('loginError').textContent = msg;
   pinBuffer = '';
   renderPinDisplay();
-  if (eventSource) {
-    eventSource.close();
-    eventSource = null;
-  }
 }
 
-function showOfflineOverlay() {
+function showOfflineOverlay(customStatus = '') {
+  if (eventSource) { eventSource.close(); eventSource = null; }
+  if (cloudPollTimer) { clearInterval(cloudPollTimer); cloudPollTimer = null; }
   $('loginOverlay').classList.add('hidden');
   $('dashboard').classList.add('hidden');
   $('openUpdateBtn').classList.add('hidden');
   $('logoutBtn').classList.add('hidden');
   $('offlineOverlay').classList.remove('hidden');
+  $('connDot').classList.add('offline');
+  $('streamBadge').textContent = 'Çevrimdışı';
+  $('streamBadge').className = 'pill-badge warn';
+
+  const sockNum = cloudSwitchCode.startsWith('switch_') ? cloudSwitchCode.split('_')[1] : '';
+  $('offlineCloudWakeBtn').textContent = sockNum ? `PC'yi Aç (Priz ${sockNum})` : "PC'yi Aç (Akıllı Priz)";
+  $('offlineStatusText').textContent = customStatus || 'PC uyku modunda veya kapalı görünüyor.';
+  $('offlineCloudControls').classList.toggle('hidden', !(isCloudMode && hasCloudPlug));
+  $('offlineLogoutBtn').classList.toggle('hidden', !isCloudMode);
+  $('offlineLocalMacRow').classList.toggle('hidden', isCloudMode && hasCloudPlug);
+
   $('offlineMacText').textContent = localStorage.getItem('rig_mac') || 'F0:2F:74:34:F6:57';
   const cachedWebhook = localStorage.getItem('rig_plug_webhook');
-  $('offlinePlugWakeBtn').classList.toggle('hidden', !cachedWebhook);
+  $('offlinePlugWakeBtn').classList.toggle('hidden', isCloudMode || !cachedWebhook);
 }
 
 function showDashboard() {
+  if (wakePollTimer) { clearInterval(wakePollTimer); wakePollTimer = null; }
   $('loginOverlay').classList.add('hidden');
   $('offlineOverlay').classList.add('hidden');
   $('dashboard').classList.remove('hidden');
   $('openUpdateBtn').classList.remove('hidden');
   $('logoutBtn').classList.remove('hidden');
+}
+
+function startLiveUpdates() {
+  if (isCloudMode) {
+    if (cloudPollTimer) clearInterval(cloudPollTimer);
+    cloudMissCount = 0;
+    cloudPollTimer = setInterval(async () => {
+      if (document.hidden) return;
+      await loadInitialState();
+    }, 2500);
+  } else {
+    connectSse();
+  }
+}
+
+function startWakeReconnectPolling() {
+  if (wakePollTimer) clearInterval(wakePollTimer);
+  let attempts = 0;
+  wakePollTimer = setInterval(async () => {
+    attempts += 1;
+    try {
+      const res = await fetch('/api/auth/me');
+      const data = await res.json();
+      if (data.authenticated && data.online) {
+        clearInterval(wakePollTimer);
+        wakePollTimer = null;
+        showDashboard();
+        await loadInitialState();
+        startLiveUpdates();
+        showToast('Safak-PC çevrimiçi oldu!');
+      } else if (attempts >= 45) {
+        clearInterval(wakePollTimer);
+        wakePollTimer = null;
+        $('offlineStatusText').textContent = 'PC henüz yanıt vermedi. Tekrar Kontrol Et veya 10sn Sıfırla deneyin.';
+      }
+    } catch {
+      // keep polling
+    }
+  }, 2500);
 }
 
 function renderPinDisplay() {
@@ -87,22 +158,48 @@ async function submitLogin() {
     }
     pinBuffer = '';
     renderPinDisplay();
+    if (data.cloud) {
+      isCloudMode = true;
+      hasCloudPlug = Boolean(data.hasCloudPlug);
+      if (data.switchCode) cloudSwitchCode = data.switchCode;
+      if (!data.online) {
+        showOfflineOverlay(data.upstreamConfigured === false ? 'PC kapalı (uzaktan köprü bekleniyor).' : '');
+        return;
+      }
+    }
     showDashboard();
     await loadInitialState();
-    connectSse();
+    startLiveUpdates();
   } catch {
     $('loginError').textContent = 'Sunucuya ulaşılamadı.';
   }
 }
 
 async function loadInitialState() {
-  const res = await fetch('/api/state');
-  if (res.status === 401) {
-    showLoginOverlay();
-    return;
+  try {
+    const res = await fetch('/api/state');
+    if (res.status === 401) {
+      showLoginOverlay();
+      return;
+    }
+    const state = await res.json().catch(() => ({}));
+    if (res.status === 503 || state.offline) {
+      cloudMissCount += 1;
+      if (cloudMissCount >= 2 || $('dashboard').classList.contains('hidden')) {
+        showOfflineOverlay(state.upstreamConfigured === false ? 'PC kapalı veya uzaktan köprü bekleniyor.' : '');
+      }
+      return;
+    }
+    if (!res.ok) return;
+    cloudMissCount = 0;
+    $('connDot').classList.remove('offline');
+    renderState(state);
+  } catch {
+    if (isCloudMode) {
+      cloudMissCount += 1;
+      if (cloudMissCount >= 2) showOfflineOverlay();
+    }
   }
-  const state = await res.json();
-  renderState(state);
 }
 
 function connectSse() {
@@ -665,6 +762,44 @@ $('mockToggleBtn').addEventListener('click', async () => {
   } catch (err) { showToast(err.message); }
 });
 
+$('offlineCloudWakeBtn').addEventListener('click', async () => {
+  const btn = $('offlineCloudWakeBtn');
+  btn.disabled = true;
+  try {
+    const res = await apiPost('/api/cloud/plug', { action: 'on' });
+    showToast(res.message);
+    $('offlineStatusText').textContent = 'Priz açıldı, Safak-PC başlatılıyor (~20 sn)...';
+    startWakeReconnectPolling();
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('offlineCloudCycleBtn').addEventListener('click', () => {
+  openConfirm('Prizi 8 saniye kapatıp tekrar açarak PC\'yi başlatmak istiyor musunuz?', async () => {
+    $('offlineStatusText').textContent = 'Priz sıfırlanıyor (8 sn)...';
+    const res = await apiPost('/api/cloud/plug', { action: 'cycle' });
+    showToast(res.message);
+    $('offlineStatusText').textContent = 'Priz yeniden açıldı, Safak-PC bekleniyor (~20 sn)...';
+    startWakeReconnectPolling();
+  });
+});
+
+$('offlineCloudOffBtn').addEventListener('click', () => {
+  openConfirm('Akıllı prizi tamamen kapatmak istiyor musunuz?', async () => {
+    const res = await apiPost('/api/cloud/plug', { action: 'off' });
+    showToast(res.message);
+    $('offlineStatusText').textContent = 'Akıllı priz kapatıldı.';
+  });
+});
+
+$('offlineLogoutBtn').addEventListener('click', async () => {
+  await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+  showLoginOverlay();
+});
+
 $('offlinePlugWakeBtn').addEventListener('click', async () => {
   const url = localStorage.getItem('rig_plug_webhook');
   if (!url) return;
@@ -674,7 +809,31 @@ $('offlinePlugWakeBtn').addEventListener('click', async () => {
   } catch { showToast('Webhook gönderilemedi.'); }
 });
 
-$('offlineRetryBtn').addEventListener('click', () => window.location.reload());
+$('offlineRetryBtn').addEventListener('click', async () => {
+  if (!isCloudMode) {
+    window.location.reload();
+    return;
+  }
+  $('offlineStatusText').textContent = 'Safak-PC kontrol ediliyor...';
+  try {
+    const res = await fetch('/api/auth/me');
+    const data = await res.json();
+    if (!data.authenticated) {
+      showLoginOverlay();
+      return;
+    }
+    if (data.online) {
+      showDashboard();
+      await loadInitialState();
+      startLiveUpdates();
+      showToast('Safak-PC bağlandı!');
+    } else {
+      $('offlineStatusText').textContent = 'Safak-PC hâlâ çevrimdışı görünüyor.';
+    }
+  } catch {
+    $('offlineStatusText').textContent = 'Bağlantı kontrol edilemedi.';
+  }
+});
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -685,10 +844,19 @@ if ('serviceWorker' in navigator) {
   try {
     const res = await fetch('/api/auth/me');
     const data = await res.json();
+    if (data.cloud) {
+      isCloudMode = true;
+      hasCloudPlug = Boolean(data.hasCloudPlug);
+      if (data.switchCode) cloudSwitchCode = data.switchCode;
+    }
     if (data.authenticated) {
-      showDashboard();
-      await loadInitialState();
-      connectSse();
+      if (isCloudMode && !data.online) {
+        showOfflineOverlay(data.upstreamConfigured === false ? 'PC kapalı (uzaktan köprü henüz bağlı değil).' : '');
+      } else {
+        showDashboard();
+        await loadInitialState();
+        startLiveUpdates();
+      }
     } else {
       showLoginOverlay();
     }

@@ -1,0 +1,6 @@
+{
+  "outputDirectory": "rig-panel/public",
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api/gateway?route=$1" }
+  ]
+}

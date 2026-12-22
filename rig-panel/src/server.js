@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -92,6 +93,19 @@ function serveStatic(reqPath, res) {
   fs.createReadStream(targetPath).pipe(res);
 }
 
+function safeEqualSecret(a, b) {
+  const bufA = Buffer.from(String(a || ''), 'utf8');
+  const bufB = Buffer.from(String(b || ''), 'utf8');
+  if (bufA.length === 0 || bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function isExternalFunnelRequest(req) {
+  if (req.headers['tailscale-funnel-request']) return true;
+  const host = String(req.headers.host || '').toLowerCase();
+  return host.endsWith('.ts.net') || host.includes('.ts.net:');
+}
+
 export async function createApp(options = {}) {
   const isMock = typeof options.mock === 'boolean'
     ? options.mock
@@ -175,6 +189,15 @@ export async function createApp(options = {}) {
       const pathname = url.pathname;
       const method = req.method || 'GET';
 
+      const gatewaySecret = String(config.gatewaySecret || '').trim();
+      const headerGatewaySecret = String(req.headers['x-rig-gateway-secret'] || '').trim();
+      const isValidGateway = Boolean(gatewaySecret && safeEqualSecret(headerGatewaySecret, gatewaySecret));
+
+      // Block unauthenticated public internet requests arriving via Tailscale Funnel
+      if (isExternalFunnelRequest(req) && !isValidGateway) {
+        return sendJson(res, 403, { ok: false, error: 'Yetkisiz gateway erişimi.' });
+      }
+
       // Public endpoints
       if (method === 'GET' && pathname === '/api/health') {
         const latest = telemetry.getLatest();
@@ -215,7 +238,7 @@ export async function createApp(options = {}) {
       // Protected /api/* endpoints
       if (pathname.startsWith('/api/')) {
         const session = auth.authenticateRequest(req);
-        if (!session.authenticated) {
+        if (!session.authenticated && !isValidGateway) {
           return sendJson(res, 401, { ok: false, error: 'Oturum gerekli. Lütfen PIN ile giriş yapın.' });
         }
 
@@ -404,6 +427,18 @@ export async function createApp(options = {}) {
           watchdog.addLog('warn', result.message);
           await telemetry.sample();
           return sendJson(res, 200, result);
+        }
+
+        if (method === 'POST' && pathname === '/api/system/gateway') {
+          const body = await readJsonBody(req);
+          const nextSecret = String(body?.gatewaySecret || '').trim();
+          if (nextSecret.length < 16) {
+            return sendJson(res, 400, { ok: false, error: 'Gateway anahtarı en az 16 karakter olmalıdır.' });
+          }
+          config.gatewaySecret = nextSecret;
+          saveConfig(configPath, config);
+          watchdog.addLog('info', 'Bulut Gateway güvenlik anahtarı yapılandırıldı.');
+          return sendJson(res, 200, { ok: true, message: 'Gateway anahtarı kaydedildi.' });
         }
 
         if (method === 'POST' && pathname === '/api/system/update') {

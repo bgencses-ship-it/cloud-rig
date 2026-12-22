@@ -321,9 +321,21 @@
   <!-- Modal: Offline / Wake Recovery -->
   <div id="offlineOverlay" class="overlay hidden">
     <div class="modal">
-      <h2 class="card-title" style="text-align:center;font-size:1.15rem;">Rig Çevrimdışı</h2>
-      <p class="muted" style="text-align:center;margin:0;">PC uyku modunda veya kapalı görünüyor.</p>
-      <div class="app-row">
+      <div style="display:flex;align-items:center;justify-content:center;gap:9px;">
+        <span class="status-dot offline"></span>
+        <h2 class="card-title" style="font-size:1.15rem;">Safak-PC Çevrimdışı</h2>
+      </div>
+      <p id="offlineStatusText" class="muted" style="text-align:center;margin:0;">PC uyku modunda veya kapalı görünüyor.</p>
+
+      <div id="offlineCloudControls" class="app-list hidden">
+        <button id="offlineCloudWakeBtn" class="btn-emerald" type="button">PC'yi Aç (Priz 2)</button>
+        <div class="action-grid">
+          <button id="offlineCloudCycleBtn" class="btn-amber" type="button">10sn Sıfırla</button>
+          <button id="offlineCloudOffBtn" class="btn-rose" type="button">Prizi Kapat</button>
+        </div>
+      </div>
+
+      <div id="offlineLocalMacRow" class="app-row">
         <div class="app-info">
           <span class="app-name">MAC (WoL)</span>
           <span id="offlineMacText" class="app-ram tabular">F0:2F:74:34:F6:57</span>
@@ -331,7 +343,10 @@
         <button id="offlineCopyMacBtn" class="btn-top" type="button">Kopyala</button>
       </div>
       <button id="offlinePlugWakeBtn" class="btn-amber hidden" type="button">Akıllı Priz ile Aç</button>
-      <button id="offlineRetryBtn" class="btn-cyan" type="button">Tekrar Bağlan</button>
+      <div class="action-grid">
+        <button id="offlineRetryBtn" class="btn-cyan" type="button">Tekrar Kontrol Et</button>
+        <button id="offlineLogoutBtn" class="btn-soft hidden" type="button">Çıkış</button>
+      </div>
     </div>
   </div>
 
