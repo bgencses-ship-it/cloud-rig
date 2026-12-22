@@ -799,42 +799,63 @@ function createWindowsAdapter() {
     async captureScreen() {
       const tmpDir = path.resolve(__dirname, '..');
       const imgPath = path.join(tmpDir, 'tmp-screen.jpg');
+      const errPath = path.join(tmpDir, 'tmp-capture.err');
       const scriptPath = path.join(tmpDir, 'tmp-capture.ps1');
       const capturePs = `
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
-$bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-$bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
-$g = [System.Drawing.Graphics]::FromImage($bmp)
-$g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
-$g.Dispose()
-$maxW = 1280
-if ($bmp.Width -gt $maxW) {
-  $newH = [int]([math]::Round($bmp.Height * ($maxW / $bmp.Width)))
-  $scaled = New-Object System.Drawing.Bitmap $maxW, $newH
-  $sg = [System.Drawing.Graphics]::FromImage($scaled)
-  $sg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-  $sg.DrawImage($bmp, 0, 0, $maxW, $newH)
-  $sg.Dispose()
+$ErrorActionPreference = 'Stop'
+try {
+  Add-Type -AssemblyName System.Windows.Forms
+  Add-Type -AssemblyName System.Drawing
+  Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class DpiFix { [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); }' -ErrorAction SilentlyContinue
+  try { [DpiFix]::SetProcessDPIAware() | Out-Null } catch {}
+  $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  if ($bounds.Width -le 0 -or $bounds.Height -le 0) {
+    throw 'Aktif ekran bulunamadi (headless modda yayin veya sanal ekran acik olmali).'
+  }
+  $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+  $g.Dispose()
+  $maxW = 1280
+  if ($bmp.Width -gt $maxW) {
+    $newH = [int]([math]::Round($bmp.Height * ($maxW / $bmp.Width)))
+    $scaled = New-Object System.Drawing.Bitmap $maxW, $newH
+    $sg = [System.Drawing.Graphics]::FromImage($scaled)
+    $sg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $sg.DrawImage($bmp, 0, 0, $maxW, $newH)
+    $sg.Dispose()
+    $bmp.Dispose()
+    $bmp = $scaled
+  }
+  $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
+  $ep = New-Object System.Drawing.Imaging.EncoderParameters(1)
+  $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]72)
+  $bmp.Save('${imgPath.replace(/'/g, "''")}', $codec, $ep)
   $bmp.Dispose()
-  $bmp = $scaled
+  Remove-Item '${errPath.replace(/'/g, "''")}' -Force -ErrorAction SilentlyContinue
+} catch {
+  $_.Exception.Message | Set-Content -Path '${errPath.replace(/'/g, "''")}' -Encoding UTF8
 }
-$codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
-$ep = New-Object System.Drawing.Imaging.EncoderParameters(1)
-$ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]72)
-$bmp.Save('${imgPath.replace(/'/g, "''")}', $codec, $ep)
-$bmp.Dispose()
 `;
       fs.writeFileSync(scriptPath, capturePs, 'utf8');
+      try { fs.unlinkSync(errPath); } catch {}
       const beforeMtime = fs.existsSync(imgPath) ? fs.statSync(imgPath).mtimeMs : 0;
 
       const runnerPs = `
         $ErrorActionPreference = 'Stop'
         $user = (Get-CimInstance Win32_ComputerSystem).UserName
+        if (-not $user) {
+          $exp = Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" | Select-Object -First 1
+          if ($exp) {
+            $own = Invoke-CimMethod -InputObject $exp -MethodName GetOwner
+            if ($own.User) { $user = "$($own.Domain)\\$($own.User)" }
+          }
+        }
         if (-not $user) { throw 'Aktif Windows masaüstü oturumu bulunamadı.' }
         $taskName = 'CloudRigScreenCap'
-        $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \`"${scriptPath.replace(/"/g, '')}\`""
-        $prin = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
+        $arg = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + '${scriptPath.replace(/'/g, "''")}' + '"'
+        $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg
+        $prin = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive
         $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
         Register-ScheduledTask -TaskName $taskName -Action $act -Principal $prin -Settings $set -Force | Out-Null
         Start-ScheduledTask -TaskName $taskName
@@ -843,6 +864,15 @@ $bmp.Dispose()
 
       const deadline = Date.now() + 5000;
       while (Date.now() < deadline) {
+        if (fs.existsSync(errPath)) {
+          const errMsg = fs.readFileSync(errPath, 'utf8').trim();
+          if (errMsg) {
+            if (errMsg.toLowerCase().includes('handle is invalid')) {
+              throw new Error('Şu an aktif ekran bağlı değil (Moonlight yayını veya sanal ekran açıkken görüntü alınabilir).');
+            }
+            throw new Error(`Ekran hatası: ${errMsg}`);
+          }
+        }
         if (fs.existsSync(imgPath)) {
           const st = fs.statSync(imgPath);
           if (st.mtimeMs > beforeMtime && st.size > 1000) {
@@ -851,7 +881,7 @@ $bmp.Dispose()
         }
         await new Promise((r) => setTimeout(r, 150));
       }
-      throw new Error('Ekran görüntüsü alınamadı (aktif masaüstü oturumu kilitli olabilir).');
+      throw new Error('Ekran görüntüsü alınamadı (aktif masaüstü oturumu kilitli veya ekran kapalı olabilir).');
     },
     async sendKey(key) {
       const keyMap = {
@@ -874,10 +904,18 @@ Add-Type -AssemblyName System.Windows.Forms
       const runnerPs = `
         $ErrorActionPreference = 'Stop'
         $user = (Get-CimInstance Win32_ComputerSystem).UserName
+        if (-not $user) {
+          $exp = Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" | Select-Object -First 1
+          if ($exp) {
+            $own = Invoke-CimMethod -InputObject $exp -MethodName GetOwner
+            if ($own.User) { $user = "$($own.Domain)\\$($own.User)" }
+          }
+        }
         if (-not $user) { throw 'Aktif Windows oturumu bulunamadı.' }
         $taskName = 'CloudRigKeySend'
-        $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \`"${scriptPath.replace(/"/g, '')}\`""
-        $prin = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
+        $arg = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + '${scriptPath.replace(/'/g, "''")}' + '"'
+        $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg
+        $prin = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive
         $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
         Register-ScheduledTask -TaskName $taskName -Action $act -Principal $prin -Settings $set -Force | Out-Null
         Start-ScheduledTask -TaskName $taskName
