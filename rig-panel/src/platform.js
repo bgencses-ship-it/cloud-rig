@@ -844,19 +844,10 @@ try {
 
       const runnerPs = `
         $ErrorActionPreference = 'Stop'
-        $user = (Get-CimInstance Win32_ComputerSystem).UserName
-        if (-not $user) {
-          $exp = Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" | Select-Object -First 1
-          if ($exp) {
-            $own = Invoke-CimMethod -InputObject $exp -MethodName GetOwner
-            if ($own.User) { $user = "$($own.Domain)\\$($own.User)" }
-          }
-        }
-        if (-not $user) { throw 'Aktif Windows masaüstü oturumu bulunamadı.' }
         $taskName = 'CloudRigScreenCap'
         $arg = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + '${scriptPath.replace(/'/g, "''")}' + '"'
         $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg
-        $prin = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
+        $prin = New-ScheduledTaskPrincipal -GroupId 'BUILTIN\\Users' -RunLevel Highest
         $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
         Register-ScheduledTask -TaskName $taskName -Action $act -Principal $prin -Settings $set -Force | Out-Null
         Start-ScheduledTask -TaskName $taskName
@@ -882,7 +873,12 @@ try {
         }
         await new Promise((r) => setTimeout(r, 150));
       }
-      throw new Error('Ekran görüntüsü alınamadı (aktif masaüstü oturumu kilitli veya ekran kapalı olabilir).');
+      let diag = '';
+      try {
+        const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-Command', '(Get-ScheduledTaskInfo -TaskName CloudRigScreenCap).LastTaskResult'], { timeout: 3000 });
+        diag = ` [kod: ${stdout.trim()}]`;
+      } catch {}
+      throw new Error(`Ekran görüntüsü alınamadı (oturum kilitli veya aktif ekran kapalı olabilir).${diag}`);
     },
     async sendKey(key) {
       const keyMap = {
@@ -905,19 +901,10 @@ Add-Type -AssemblyName System.Windows.Forms
       fs.writeFileSync(scriptPath, keyPs, 'utf8');
       const runnerPs = `
         $ErrorActionPreference = 'Stop'
-        $user = (Get-CimInstance Win32_ComputerSystem).UserName
-        if (-not $user) {
-          $exp = Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" | Select-Object -First 1
-          if ($exp) {
-            $own = Invoke-CimMethod -InputObject $exp -MethodName GetOwner
-            if ($own.User) { $user = "$($own.Domain)\\$($own.User)" }
-          }
-        }
-        if (-not $user) { throw 'Aktif Windows oturumu bulunamadı.' }
         $taskName = 'CloudRigKeySend'
         $arg = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + '${scriptPath.replace(/'/g, "''")}' + '"'
         $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg
-        $prin = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive
+        $prin = New-ScheduledTaskPrincipal -GroupId 'BUILTIN\\Users' -RunLevel Highest
         $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
         Register-ScheduledTask -TaskName $taskName -Action $act -Principal $prin -Settings $set -Force | Out-Null
         Start-ScheduledTask -TaskName $taskName
