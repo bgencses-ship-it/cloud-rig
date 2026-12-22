@@ -813,14 +813,14 @@ try {
   if ($bounds.Width -le 0 -or $bounds.Height -le 0) {
     throw 'Aktif ekran bulunamadi (headless modda yayin veya sanal ekran acik olmali).'
   }
-  $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+  $bmp = New-Object System.Drawing.Bitmap -ArgumentList $bounds.Width, $bounds.Height
   $g = [System.Drawing.Graphics]::FromImage($bmp)
   $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
   $g.Dispose()
   $maxW = 1280
   if ($bmp.Width -gt $maxW) {
     $newH = [int]([math]::Round($bmp.Height * ($maxW / $bmp.Width)))
-    $scaled = New-Object System.Drawing.Bitmap $maxW, $newH
+    $scaled = New-Object System.Drawing.Bitmap -ArgumentList $maxW, $newH
     $sg = [System.Drawing.Graphics]::FromImage($scaled)
     $sg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
     $sg.DrawImage($bmp, 0, 0, $maxW, $newH)
@@ -828,10 +828,7 @@ try {
     $bmp.Dispose()
     $bmp = $scaled
   }
-  $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
-  $ep = New-Object System.Drawing.Imaging.EncoderParameters(1)
-  $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]72)
-  $bmp.Save('${imgPath.replace(/'/g, "''")}', $codec, $ep)
+  $bmp.Save('${imgPath.replace(/'/g, "''")}', [System.Drawing.Imaging.ImageFormat]::Jpeg)
   $bmp.Dispose()
   Remove-Item '${errPath.replace(/'/g, "''")}' -Force -ErrorAction SilentlyContinue
 } catch {
