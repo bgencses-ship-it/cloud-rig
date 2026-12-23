@@ -749,6 +749,10 @@ input.field, select.field {
   padding: 16px;
 }
 
+#confirmOverlay {
+  z-index: 55;
+}
+
 .modal {
   width: 100%;
   max-width: 390px;
