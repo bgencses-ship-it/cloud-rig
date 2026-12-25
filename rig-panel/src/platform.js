@@ -32,6 +32,51 @@ export function isProtectedProcess(name, pid) {
   return PROTECTED_PROCESS_NAMES.has(normalized);
 }
 
+/**
+ * Parses `tasklist.exe /FO CSV /NH` output across English and Turkish Windows locales.
+ */
+export function parseTasklistCsv(csvText) {
+  const results = [];
+  for (const rawLine of String(csvText || '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || !line.startsWith('"')) continue;
+    const cols = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i += 1) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          cur += '"';
+          i += 1;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === ',' && !inQuotes) {
+        cols.push(cur);
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    cols.push(cur);
+    if (cols.length < 5) continue;
+    const name = cols[0].trim();
+    const pid = Number.parseInt(cols[1].trim(), 10);
+    const kbDigits = cols[4].replace(/[^\d]/g, '');
+    const ramMb = kbDigits ? Math.round(Number.parseInt(kbDigits, 10) / 1024) : 0;
+    if (!name || !Number.isInteger(pid) || pid <= 4 || ramMb < 5) continue;
+    results.push({
+      pid,
+      name,
+      ramMb,
+      protected: isProtectedProcess(name, pid)
+    });
+  }
+  results.sort((a, b) => b.ramMb - a.ramMb);
+  return results.slice(0, 25);
+}
+
 function isTailscaleIp(ip) {
   if (!ip) return false;
   const parts = ip.split('.').map(Number);
@@ -304,12 +349,24 @@ function createMockAdapter() {
 function createWindowsAdapter() {
   let prevCpu = getCpuTimes();
   let prevNetStats = null;
+  let lastNetSpeed = { downMBs: 0, upMBs: 0 };
+  let lastNetQueryMs = 0;
   let cachedDisks = [];
   let lastDiskQueryMs = 0;
+  let cachedServices = null;
+  let lastServicesQueryMs = 0;
+  let cachedProcesses = [];
+  let lastProcessesQueryMs = 0;
+  let cachedPowerPlan = 'balanced';
+  let lastPowerPlanQueryMs = 0;
   let detectedStreamingService = null;
   const nvidiaSmiPath = findNvidiaSmiPath();
 
   async function queryNetworkSpeed() {
+    const now = Date.now();
+    if (lastNetQueryMs > 0 && now - lastNetQueryMs < 4000) {
+      return lastNetSpeed;
+    }
     const psScript = `
       $s = Get-NetAdapterStatistics -ErrorAction SilentlyContinue | Where-Object { $_.ReceivedBytes -gt 0 -and $_.Name -notmatch 'Tailscale|Loopback' }
       $rx = ($s | Measure-Object ReceivedBytes -Sum).Sum
@@ -317,22 +374,23 @@ function createWindowsAdapter() {
       [PSCustomObject]@{ rx = [double]$rx; tx = [double]$tx } | ConvertTo-Json -Compress
     `;
     try {
-      const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-Command', psScript], { timeout: 3000 });
+      const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-Command', psScript], { timeout: 6000 });
       const parsed = JSON.parse(stdout.trim() || '{}');
-      const now = Date.now();
+      const doneMs = Date.now();
       const rx = Number(parsed.rx) || 0;
       const tx = Number(parsed.tx) || 0;
-      let downMBs = 0;
-      let upMBs = 0;
-      if (prevNetStats && now > prevNetStats.ts && rx >= prevNetStats.rx && tx >= prevNetStats.tx) {
-        const dtSec = (now - prevNetStats.ts) / 1000;
-        downMBs = Number(((rx - prevNetStats.rx) / dtSec / (1024 * 1024)).toFixed(1));
-        upMBs = Number(((tx - prevNetStats.tx) / dtSec / (1024 * 1024)).toFixed(1));
+      if (prevNetStats && doneMs > prevNetStats.ts && rx >= prevNetStats.rx && tx >= prevNetStats.tx) {
+        const dtSec = (doneMs - prevNetStats.ts) / 1000;
+        lastNetSpeed = {
+          downMBs: Number(((rx - prevNetStats.rx) / dtSec / (1024 * 1024)).toFixed(1)),
+          upMBs: Number(((tx - prevNetStats.tx) / dtSec / (1024 * 1024)).toFixed(1))
+        };
       }
-      prevNetStats = { ts: now, rx, tx };
-      return { downMBs, upMBs };
+      prevNetStats = { ts: doneMs, rx, tx };
+      lastNetQueryMs = doneMs;
+      return lastNetSpeed;
     } catch {
-      return { downMBs: 0, upMBs: 0 };
+      return lastNetSpeed;
     }
   }
 
@@ -424,7 +482,11 @@ function createWindowsAdapter() {
     }
   }
 
-  async function queryServices() {
+  async function queryServices(force = false) {
+    const now = Date.now();
+    if (!force && cachedServices && now - lastServicesQueryMs < 10000) {
+      return cachedServices;
+    }
     const psScript = `
       $names = @('ApolloService','Apollo','SunshineService','sunshine','Tailscale','sshd','Audiosrv')
       $res = foreach ($n in $names) {
@@ -434,7 +496,7 @@ function createWindowsAdapter() {
       $res | ConvertTo-Json -Compress
     `;
     try {
-      const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-Command', psScript], { timeout: 4000 });
+      const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-Command', psScript], { timeout: 6000 });
       const raw = stdout.trim();
       const parsed = raw ? JSON.parse(raw) : [];
       const list = Array.isArray(parsed) ? parsed : [parsed];
@@ -466,14 +528,16 @@ function createWindowsAdapter() {
       const ssh = byName.get('sshd');
       const aud = byName.get('audiosrv');
 
-      return {
+      cachedServices = {
         streaming: streamInfo,
         tailscale: { installed: Boolean(ts), running: ts?.Status === 'Running' },
         openssh: { installed: Boolean(ssh), running: ssh?.Status === 'Running' },
         audio: { installed: Boolean(aud), running: aud?.Status === 'Running' }
       };
+      lastServicesQueryMs = Date.now();
+      return cachedServices;
     } catch {
-      return {
+      return cachedServices || {
         streaming: { serverName: 'None', serviceName: null, installed: false, running: false },
         tailscale: { installed: false, running: false },
         openssh: { installed: false, running: false },
@@ -504,29 +568,25 @@ function createWindowsAdapter() {
     };
   }
 
-  async function queryTopProcesses() {
-    const psScript = `
-      Get-Process | Where-Object { $_.Id -gt 4 -and $_.WorkingSet64 -gt 5MB } |
-      Sort-Object WorkingSet64 -Descending | Select-Object -First 25 Id, ProcessName, @{Name='RamMb';Expression={[math]::Round($_.WorkingSet64 / 1MB)}} |
-      ConvertTo-Json -Compress
-    `;
+  async function queryTopProcesses(force = false) {
+    const now = Date.now();
+    if (!force && cachedProcesses.length > 0 && now - lastProcessesQueryMs < 5000) {
+      return cachedProcesses;
+    }
     try {
-      const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-Command', psScript], { timeout: 4000 });
-      const raw = stdout.trim();
-      if (!raw) return [];
-      const parsed = JSON.parse(raw);
-      const list = Array.isArray(parsed) ? parsed : [parsed];
-      return list.map((p) => {
-        const name = `${p.ProcessName}.exe`;
-        return {
-          pid: p.Id,
-          name,
-          ramMb: p.RamMb || 0,
-          protected: isProtectedProcess(name, p.Id)
-        };
+      // Native tasklist.exe runs in ~40ms even at 95%+ CPU load (no PowerShell CLR startup overhead)
+      const { stdout } = await execFileAsync('tasklist.exe', ['/FO', 'CSV', '/NH'], {
+        timeout: 4000,
+        maxBuffer: 2 * 1024 * 1024
       });
+      const parsed = parseTasklistCsv(stdout);
+      if (parsed.length > 0) {
+        cachedProcesses = parsed;
+        lastProcessesQueryMs = Date.now();
+      }
+      return cachedProcesses;
     } catch {
-      return [];
+      return cachedProcesses;
     }
   }
 
@@ -540,15 +600,21 @@ function createWindowsAdapter() {
     return candidates.find((p) => fs.existsSync(p)) || null;
   }
 
-  async function getActivePowerPlan() {
+  async function getActivePowerPlan(force = false) {
+    const now = Date.now();
+    if (!force && lastPowerPlanQueryMs > 0 && now - lastPowerPlanQueryMs < 15000) {
+      return cachedPowerPlan;
+    }
     try {
-      const { stdout } = await execFileAsync('powercfg.exe', ['/getactivescheme'], { timeout: 3000 });
+      const { stdout } = await execFileAsync('powercfg.exe', ['/getactivescheme'], { timeout: 4000 });
       const lower = stdout.toLowerCase();
-      if (lower.includes('8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c')) return 'performance';
-      if (lower.includes('a1841308-3541-4fab-bc81-f71556f20b0a')) return 'powersaver';
-      return 'balanced';
+      if (lower.includes('8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c')) cachedPowerPlan = 'performance';
+      else if (lower.includes('a1841308-3541-4fab-bc81-f71556f20b0a')) cachedPowerPlan = 'powersaver';
+      else cachedPowerPlan = 'balanced';
+      lastPowerPlanQueryMs = Date.now();
+      return cachedPowerPlan;
     } catch {
-      return 'balanced';
+      return cachedPowerPlan;
     }
   }
 
@@ -611,6 +677,8 @@ function createWindowsAdapter() {
       const guid = guids[plan];
       if (!guid) throw new Error(`Geçersiz güç planı: ${plan}`);
       await execFileAsync('powercfg.exe', ['/setactive', guid], { timeout: 4000 });
+      cachedPowerPlan = plan;
+      lastPowerPlanQueryMs = Date.now();
       return { ok: true, plan, message: `Windows güç planı değiştirildi: ${plan}` };
     },
     async listApolloApps() {
@@ -794,6 +862,8 @@ function createWindowsAdapter() {
       }
 
       await execFileAsync('taskkill.exe', ['/PID', String(parsedPid), '/F'], { timeout: 5000 });
+      cachedProcesses = cachedProcesses.filter((p) => p.pid !== parsedPid);
+      lastProcessesQueryMs = 0;
       return { ok: true, pid: parsedPid, name: procName, message: `${procName} (PID ${parsedPid}) sonlandırıldı.` };
     },
     async captureScreen() {
