@@ -12,6 +12,30 @@ let currentState = null;
 let pendingConfirmFn = null;
 let toastTimer = null;
 
+const TOKEN_STORAGE_KEY = 'cloud_rig_token';
+
+function getStoredToken() {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function setStoredToken(token) {
+  try {
+    if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    else localStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function authHeaders(extra = {}) {
+  const tok = getStoredToken();
+  return tok ? { Authorization: `Bearer ${tok}`, ...extra } : { ...extra };
+}
+
 function showToast(message) {
   const el = $('toast');
   el.textContent = message;
@@ -23,11 +47,12 @@ function showToast(message) {
 async function apiPost(url, body = {}) {
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(body)
   });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401) {
+    setStoredToken('');
     showLoginOverlay('Oturum süresi doldu, tekrar giriş yapın.');
     throw new Error('Unauthorized');
   }
@@ -83,12 +108,12 @@ function showOfflineOverlay(customStatus = '') {
   $('offlineLogoutBtn').classList.toggle('hidden', !isCloudMode);
   $('offlineLocalMacRow').classList.toggle('hidden', isCloudMode && hasCloudPlug);
 
-  // Passive background check every 8s in cloud mode so offline screen auto-recovers once Funnel DNS propagates
+  // Passive background check every 5s in cloud mode so offline screen auto-recovers immediately
   if (isCloudMode && !wakePollTimer) {
     wakePollTimer = setInterval(async () => {
       if (document.hidden || $('offlineOverlay').classList.contains('hidden')) return;
       try {
-        const res = await fetch('/api/auth/me');
+        const res = await fetch('/api/auth/me', { headers: authHeaders() });
         const data = await res.json();
         if (data.authenticated && data.online) {
           clearInterval(wakePollTimer);
@@ -100,7 +125,7 @@ function showOfflineOverlay(customStatus = '') {
       } catch {
         // stay on offline overlay
       }
-    }, 8000);
+    }, 5000);
   }
 
   $('offlineMacText').textContent = localStorage.getItem('rig_mac') || 'F0:2F:74:34:F6:57';
@@ -132,8 +157,7 @@ function startLiveUpdates() {
 
 function startWakeReconnectPolling() {
   if (wakePollTimer) clearInterval(wakePollTimer);
-  // Wait 20s before first Funnel probe so Vercel DNS does not negative-cache NXDOMAIN while PC is still booting
-  let countdown = 20;
+  let countdown = 14;
   let attempts = 0;
   $('offlineStatusText').textContent = `Priz açıldı, Safak-PC başlatılıyor (${countdown} sn)...`;
   const tick = async () => {
@@ -146,9 +170,9 @@ function startWakeReconnectPolling() {
       $('offlineStatusText').textContent = 'Safak-PC bağlantısı bekleniyor...';
     }
     attempts += 1;
-    if (attempts % 4 !== 1) return; // check every 4 seconds
+    if (attempts % 3 !== 1) return; // check every 3 seconds
     try {
-      const res = await fetch('/api/auth/me');
+      const res = await fetch('/api/auth/me', { headers: authHeaders() });
       const data = await res.json();
       if (data.authenticated && data.online) {
         clearInterval(wakePollTimer);
@@ -189,6 +213,9 @@ async function submitLogin() {
       renderPinDisplay();
       return;
     }
+    if (data.token) {
+      setStoredToken(data.token);
+    }
     pinBuffer = '';
     renderPinDisplay();
     if (data.cloud) {
@@ -210,8 +237,9 @@ async function submitLogin() {
 
 async function loadInitialState() {
   try {
-    const res = await fetch('/api/state');
+    const res = await fetch('/api/state', { headers: authHeaders() });
     if (res.status === 401) {
+      setStoredToken('');
       showLoginOverlay();
       return;
     }
@@ -641,7 +669,8 @@ document.addEventListener('keydown', (e) => {
 });
 
 $('logoutBtn').addEventListener('click', async () => {
-  await fetch('/api/auth/logout', { method: 'POST' });
+  setStoredToken('');
+  await fetch('/api/auth/logout', { method: 'POST', headers: authHeaders() }).catch(() => {});
   showLoginOverlay();
 });
 
@@ -753,8 +782,9 @@ async function loadScreenCapture() {
   txt.classList.remove('hidden');
   txt.textContent = 'Ekran görüntüsü alınıyor...';
   try {
-    const res = await fetch(`/api/screen/capture?ts=${Date.now()}`);
+    const res = await fetch(`/api/screen/capture?ts=${Date.now()}`, { headers: authHeaders() });
     if (res.status === 401) {
+      setStoredToken('');
       $('screenModal').classList.add('hidden');
       showLoginOverlay('Oturum süresi doldu.');
       return;
@@ -976,7 +1006,8 @@ $('offlineCloudOffBtn').addEventListener('click', () => {
 });
 
 $('offlineLogoutBtn').addEventListener('click', async () => {
-  await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+  setStoredToken('');
+  await fetch('/api/auth/logout', { method: 'POST', headers: authHeaders() }).catch(() => {});
   showLoginOverlay();
 });
 
@@ -996,9 +1027,10 @@ $('offlineRetryBtn').addEventListener('click', async () => {
   }
   $('offlineStatusText').textContent = 'Safak-PC kontrol ediliyor...';
   try {
-    const res = await fetch('/api/auth/me');
+    const res = await fetch('/api/auth/me', { headers: authHeaders() });
     const data = await res.json();
     if (!data.authenticated) {
+      setStoredToken('');
       showLoginOverlay();
       return;
     }
@@ -1022,7 +1054,7 @@ if ('serviceWorker' in navigator) {
 // Boot
 (async function init() {
   try {
-    const res = await fetch('/api/auth/me');
+    const res = await fetch('/api/auth/me', { headers: authHeaders() });
     const data = await res.json();
     if (data.cloud) {
       isCloudMode = true;

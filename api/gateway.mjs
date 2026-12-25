@@ -1,7 +1,14 @@
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
+import http from 'node:http';
+import https from 'node:https';
 
 const COOKIE_NAME = 'cloud_rig_cloud_session';
-const SESSION_MAX_AGE = 60 * 60 * 24 * 30; // 30 days
+const SESSION_MAX_AGE = 60 * 60 * 24 * 180; // 180 days
+
+// Authoritative DNS servers for *.ts.net (dnsimple) — zero recursive NXDOMAIN caching
+const TS_AUTH_DNS = ['199.247.153.53', '199.247.154.53'];
+let cachedHostIp = { host: '', ip: '', expiresAt: 0 };
 
 const TUYA_ENDPOINTS = {
   eu: 'https://openapi.tuyaeu.com',
@@ -68,6 +75,11 @@ function parseCookies(header) {
 
 function isAuthed(request) {
   const secret = getSessionSecret();
+  const authHeader = request.headers.get('authorization') || '';
+  if (authHeader.startsWith('Bearer ')) {
+    const bearer = authHeader.slice(7).trim();
+    if (verifySession(bearer, secret)) return true;
+  }
   const cookies = parseCookies(request.headers.get('cookie'));
   return verifySession(cookies[COOKIE_NAME], secret);
 }
@@ -147,6 +159,106 @@ function getUpstreamBase() {
   return String(process.env.RIG_UPSTREAM_URL || '').trim().replace(/\/+$/, '');
 }
 
+async function resolveFreshIp(hostname, forceFresh = false) {
+  const now = Date.now();
+  if (!forceFresh && cachedHostIp.host === hostname && cachedHostIp.ip && now < cachedHostIp.expiresAt) {
+    return cachedHostIp.ip;
+  }
+
+  // 1. Direct authoritative DNS query for *.ts.net (bypasses AWS VPC 300s NXDOMAIN cache!)
+  if (hostname.endsWith('.ts.net')) {
+    try {
+      const resolver = new dns.Resolver({ timeout: 1800, tries: 1 });
+      resolver.setServers(TS_AUTH_DNS);
+      const ips = await resolver.resolve4(hostname);
+      if (ips && ips.length > 0) {
+        cachedHostIp = { host: hostname, ip: ips[0], expiresAt: now + 15000 };
+        return ips[0];
+      }
+    } catch {
+      // fall through to DoH
+    }
+  }
+
+  // 2. Fallback: DNS-over-HTTPS (Google DNS)
+  try {
+    const r = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(hostname)}&type=A`, {
+      signal: AbortSignal.timeout(2000)
+    });
+    const d = await r.json();
+    const ans = (d.Answer || []).find((a) => a.type === 1 && a.data);
+    if (ans?.data) {
+      cachedHostIp = { host: hostname, ip: ans.data, expiresAt: now + 15000 };
+      return ans.data;
+    }
+  } catch {
+    // fall through to system DNS
+  }
+
+  return null;
+}
+
+function rawUpstreamRequest(urlObj, { ip, method, headers, body, timeoutMs }) {
+  return new Promise((resolve, reject) => {
+    const isHttps = urlObj.protocol === 'https:';
+    const mod = isHttps ? https : http;
+    const reqHeaders = { ...headers, Host: urlObj.host };
+    const bodyBuf = body ? Buffer.from(body, 'utf8') : null;
+    if (bodyBuf) {
+      reqHeaders['Content-Length'] = String(bodyBuf.length);
+    }
+
+    const opts = {
+      host: ip || urlObj.hostname,
+      port: urlObj.port ? Number(urlObj.port) : (isHttps ? 443 : 80),
+      path: urlObj.pathname + urlObj.search,
+      method,
+      headers: reqHeaders,
+      timeout: timeoutMs
+    };
+    if (isHttps) {
+      opts.servername = urlObj.hostname; // Preserves full TLS SNI + cert verification!
+    }
+
+    const req = mod.request(opts, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        resolve({
+          status: res.statusCode || 502,
+          contentType: String(res.headers['content-type'] || ''),
+          buffer: Buffer.concat(chunks)
+        });
+      });
+    });
+
+    req.on('timeout', () => {
+      req.destroy(new Error('UPSTREAM_TIMEOUT'));
+    });
+    req.on('error', reject);
+    if (bodyBuf) req.write(bodyBuf);
+    req.end();
+  });
+}
+
+async function callUpstream(urlStr, { method = 'GET', headers = {}, body = '', timeoutMs = 8000 } = {}) {
+  const urlObj = new URL(urlStr);
+  const ip = await resolveFreshIp(urlObj.hostname, false);
+  try {
+    return await rawUpstreamRequest(urlObj, { ip, method, headers, body, timeoutMs });
+  } catch (err) {
+    // If cached IP went stale (Funnel IP rotation), force fresh DNS and retry once
+    if (cachedHostIp.host === urlObj.hostname) {
+      cachedHostIp = { host: '', ip: '', expiresAt: 0 };
+      const freshIp = await resolveFreshIp(urlObj.hostname, true);
+      if (freshIp && freshIp !== ip) {
+        return await rawUpstreamRequest(urlObj, { ip: freshIp, method, headers, body, timeoutMs });
+      }
+    }
+    throw err;
+  }
+}
+
 async function checkUpstreamHealth() {
   const base = getUpstreamBase();
   if (!base) return { online: false, configured: false };
@@ -155,13 +267,13 @@ async function checkUpstreamHealth() {
     if (process.env.RIG_GATEWAY_SECRET) {
       headers['X-Rig-Gateway-Secret'] = process.env.RIG_GATEWAY_SECRET.trim();
     }
-    const res = await fetch(`${base}/api/health`, {
+    const res = await callUpstream(`${base}/api/health`, {
       method: 'GET',
       headers,
-      signal: AbortSignal.timeout(6000)
+      timeoutMs: 5000
     });
-    if (!res.ok) return { online: false, configured: true };
-    const data = await res.json();
+    if (res.status !== 200) return { online: false, configured: true };
+    const data = JSON.parse(res.buffer.toString('utf8'));
     return { online: Boolean(data?.ok), configured: true, hostName: data?.hostName };
   } catch {
     return { online: false, configured: true };
@@ -208,6 +320,7 @@ async function handle(request) {
     return json(
       {
         ok: true,
+        token,
         cloud: true,
         online: health.online,
         upstreamConfigured: health.configured,
@@ -223,7 +336,7 @@ async function handle(request) {
     return json({ ok: true }, 200, { 'Set-Cookie': clearCookie() });
   }
 
-  // 2. All other routes require authenticated session cookie
+  // 2. All other routes require authenticated session (Bearer token or HttpOnly cookie)
   if (!isAuthed(request)) {
     return json({ ok: false, error: 'Oturum gerekli. Lütfen PIN ile giriş yapın.' }, 401);
   }
@@ -277,7 +390,7 @@ async function handle(request) {
     headers['X-Rig-Gateway-Secret'] = process.env.RIG_GATEWAY_SECRET.trim();
   }
 
-  let bodyText;
+  let bodyText = '';
   if (method !== 'GET' && method !== 'HEAD') {
     bodyText = await request.text();
     if (bodyText) {
@@ -287,24 +400,22 @@ async function handle(request) {
 
   const timeoutMs = route === 'system/update' ? 45000 : 12000;
   try {
-    const upstreamRes = await fetch(forwardUrl.toString(), {
+    const upstreamRes = await callUpstream(forwardUrl.toString(), {
       method,
       headers,
-      body: bodyText || undefined,
-      signal: AbortSignal.timeout(timeoutMs)
+      body: bodyText,
+      timeoutMs
     });
-    const contentType = upstreamRes.headers.get('content-type') || '';
-    if (contentType.startsWith('image/')) {
-      const buf = await upstreamRes.arrayBuffer();
-      return new Response(buf, {
+    if (upstreamRes.contentType.startsWith('image/')) {
+      return new Response(upstreamRes.buffer, {
         status: upstreamRes.status,
         headers: {
-          'Content-Type': contentType,
+          'Content-Type': upstreamRes.contentType,
           'Cache-Control': 'no-store'
         }
       });
     }
-    const text = await upstreamRes.text();
+    const text = upstreamRes.buffer.toString('utf8');
     let parsed;
     try {
       parsed = text ? JSON.parse(text) : {};

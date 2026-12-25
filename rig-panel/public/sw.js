@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cloud-rig-v19';
+const CACHE_NAME = 'cloud-rig-v20';
 const ASSETS = ['/', '/index.html', '/styles.css', '/app.js', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
