@@ -551,7 +551,7 @@ async function handle(request) {
     }
   }
 
-  const timeoutMs = route === 'system/update' ? 45000 : 12000;
+  const timeoutMs = route === 'system/update' ? 45000 : route === 'files/upload' ? 30000 : 12000;
   try {
     const upstreamRes = await callUpstream(forwardUrl.toString(), {
       method,

@@ -330,6 +330,7 @@ button:disabled {
 }
 
 .screen-frame {
+  position: relative;
   width: 100%;
   min-height: 190px;
   background: #05070b;
@@ -339,6 +340,92 @@ button:disabled {
   display: flex;
   align-items: center;
   justify-content: center;
+  cursor: crosshair;
+}
+
+.click-ripple {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  margin-left: -12px;
+  margin-top: -12px;
+  border-radius: 50%;
+  border: 2px solid var(--cyan);
+  background: rgba(56, 189, 248, 0.25);
+  pointer-events: none;
+  animation: clickPulse 0.65s ease-out forwards;
+}
+
+@keyframes clickPulse {
+  0% { transform: scale(0.4); opacity: 1; }
+  100% { transform: scale(1.8); opacity: 0; }
+}
+
+.type-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.type-row .field {
+  flex: 1;
+  min-width: 0;
+}
+
+.type-row button {
+  flex-shrink: 0;
+  min-height: 40px;
+  padding: 0 14px;
+}
+
+.range-slider {
+  width: 100%;
+  accent-color: var(--cyan);
+  height: 28px;
+  cursor: pointer;
+}
+
+.stats-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.stats-bars {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  align-items: end;
+  height: 92px;
+  margin-top: 10px;
+}
+
+.stats-bar-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  height: 100%;
+  min-width: 0;
+}
+
+.stats-bar-fill {
+  width: 100%;
+  max-width: 28px;
+  min-height: 4px;
+  border-radius: 6px 6px 2px 2px;
+  background: linear-gradient(180deg, var(--cyan), rgba(56, 189, 248, 0.35));
+}
+
+.stats-bar-val {
+  font-size: 0.66rem;
+  color: var(--text-soft);
+}
+
+.stats-bar-lbl {
+  font-size: 0.65rem;
+  color: var(--muted);
 }
 
 .screen-img {
@@ -708,13 +795,21 @@ button:disabled {
   min-width: 0;
   max-width: 100%;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   padding: 11px 16px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 14px;
+}
+
+.log-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
 }
 
 .log-latest {
@@ -768,7 +863,8 @@ input.field, select.field {
 
 .modal.wide {
   max-width: 540px;
-  max-height: 84vh;
+  max-height: 86vh;
+  overflow-y: auto;
 }
 
 .modal-body-scroll {

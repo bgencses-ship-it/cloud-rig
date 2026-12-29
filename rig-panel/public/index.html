@@ -98,6 +98,17 @@
           <button data-plan="powersaver" type="button">Tasarruf</button>
         </div>
       </div>
+      <div class="seg-block">
+        <div class="seg-head">
+          <span class="seg-label">RTX Güç Limiti</span>
+          <span id="gpuPowerLimitLabel" class="muted tabular">-- W</span>
+        </div>
+        <div class="segmented" id="gpuPowerLimitBar">
+          <button data-watts="100" type="button">Sessiz 100W</button>
+          <button data-watts="135" type="button">Verimli 135W</button>
+          <button data-watts="165" type="button">Tam 165W</button>
+        </div>
+      </div>
     </section>
 
     <!-- 3. Otomasyon & İndirme Modu -->
@@ -145,6 +156,16 @@
 
       <div class="divider"></div>
 
+      <div class="seg-head">
+        <div>
+          <div class="seg-label">Oyun Bazlı Otomatik Mod</div>
+          <div id="autoProfileSub" class="muted tabular">Kapalı</div>
+        </div>
+        <button id="toggleAutoProfileSwitch" class="switch" type="button" aria-label="Oyun Bazlı Otomatik Mod"></button>
+      </div>
+
+      <div class="divider"></div>
+
       <div class="seg-block">
         <div class="seg-head">
           <span class="seg-label">Otomatik Servis Kurtarma</span>
@@ -166,7 +187,10 @@
     <section class="card">
       <div class="card-head">
         <h2 class="card-title">Çalışan Uygulamalar</h2>
-        <button id="openAllAppsBtn" class="btn-top" type="button">Tümünü Gör</button>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <button id="ramBoostBtn" class="btn-top" type="button">RAM Temizle</button>
+          <button id="openAllAppsBtn" class="btn-top" type="button">Tümünü Gör</button>
+        </div>
       </div>
       <div id="appsList" class="app-list"></div>
     </section>
@@ -214,7 +238,9 @@
     <!-- Footer Slim Event Bar -->
     <div class="log-bar span-full">
       <span id="latestLogText" class="log-latest">Sistem hazır.</span>
-      <div style="display:flex;gap:6px;flex-shrink:0;">
+      <div class="log-actions">
+        <button id="openToolsBtn" class="btn-top" type="button">Araçlar</button>
+        <button id="openStatsBtn" class="btn-top" type="button">İstatistik</button>
         <button id="setupPasskeyBtn" class="btn-top hidden" type="button">Face ID</button>
         <button id="openNotifBtn" class="btn-top" type="button">Bildirim</button>
         <button id="openLogsBtn" class="btn-top" type="button">Günlük</button>
@@ -222,7 +248,7 @@
     </div>
   </main>
 
-  <!-- Modal: Live Screen Preview + Quick Keys -->
+  <!-- Modal: Live Screen Preview + Touch-to-Click + Quick Keys + Type -->
   <div id="screenModal" class="overlay hidden">
     <div class="modal wide">
       <div class="card-head">
@@ -232,8 +258,14 @@
           <button id="closeScreenModalBtn" class="btn-top" type="button">Kapat</button>
         </div>
       </div>
+      <div class="segmented" id="screenClickModeBar">
+        <button data-click-mode="left" class="active" type="button">Sol Tık</button>
+        <button data-click-mode="double" type="button">Çift Tık</button>
+        <button data-click-mode="right" type="button">Sağ Tık</button>
+      </div>
       <div class="screen-frame">
         <img id="screenPreviewImg" class="screen-img hidden" alt="Safak-PC Ekran Görüntüsü">
+        <span id="screenClickDot" class="click-ripple hidden"></span>
         <span id="screenStatusText" class="muted">Ekran görüntüsü alınıyor...</span>
       </div>
       <div class="key-grid">
@@ -241,6 +273,105 @@
         <button class="btn-soft" data-send-key="esc" type="button">Esc</button>
         <button class="btn-soft" data-send-key="space" type="button">Space</button>
         <button class="btn-rose" data-send-key="alt_f4" type="button">Alt+F4</button>
+      </div>
+      <div class="type-row">
+        <input id="screenTypeInput" class="field" type="text" placeholder="PC'ye metin yaz (Türkçe destekli)...">
+        <button id="screenTypeSendBtn" class="btn-cyan" type="button">Yaz</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Quick Tools (Volume, Clipboard, File Upload, Recovery) -->
+  <div id="toolsModal" class="overlay hidden">
+    <div class="modal wide">
+      <div class="card-head">
+        <h3 class="card-title">Hızlı Araçlar</h3>
+        <button id="closeToolsModalBtn" class="btn-top" type="button">Kapat</button>
+      </div>
+
+      <div class="seg-block">
+        <div class="seg-head">
+          <span class="seg-label">Ses Kontrolü</span>
+          <span id="volumeValText" class="muted tabular">%65</span>
+        </div>
+        <input id="volumeSlider" class="range-slider" type="range" min="0" max="100" value="65">
+        <div class="action-grid">
+          <button id="volMuteBtn" class="btn-soft" type="button">Sesi Kapat</button>
+          <button id="volUnmuteBtn" class="btn-soft" type="button">Sesi Aç</button>
+        </div>
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="seg-block">
+        <span class="seg-label">PC Panosuna Gönder</span>
+        <div class="type-row">
+          <input id="clipboardInput" class="field" type="text" placeholder="Link veya metin yapıştır...">
+          <button id="sendClipboardBtn" class="btn-cyan" type="button">Gönder</button>
+        </div>
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="seg-block">
+        <div class="seg-head">
+          <span class="seg-label">Dosya / Mod Gönder</span>
+          <span class="muted tabular">≤ 3 MB → Downloads</span>
+        </div>
+        <div class="type-row">
+          <input id="fileUploadInput" class="field" type="file" style="padding:7px 10px;">
+          <button id="uploadFileBtn" class="btn-emerald" type="button">Yükle</button>
+        </div>
+        <span id="uploadStatusText" class="muted" style="font-size:0.74rem;"></span>
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="seg-block">
+        <span class="seg-label">Acil Kurtarma</span>
+        <div class="action-grid">
+          <button id="recoverExplorerBtn" class="btn-amber" type="button">Explorer Yenile</button>
+          <button id="recoverGpuBtn" class="btn-rose" type="button">GPU Sürücü Sıfırla</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Playtime & Electricity Stats -->
+  <div id="statsModal" class="overlay hidden">
+    <div class="modal wide">
+      <div class="card-head">
+        <h3 class="card-title">Oyun &amp; Elektrik İstatistikleri</h3>
+        <button id="closeStatsModalBtn" class="btn-top" type="button">Kapat</button>
+      </div>
+      <div class="stats-kpi-grid">
+        <div class="kpi">
+          <span class="kpi-label">Bugün Oyun</span>
+          <span id="statTodayGame" class="kpi-val tabular">0s 0dk</span>
+          <span id="statTodayPeak" class="kpi-sub tabular">Peak --°C • --W</span>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">Bugün Elektrik</span>
+          <span id="statTodayEnergy" class="kpi-val tabular">0.00 kWh</span>
+          <span id="statTodayTl" class="kpi-sub tabular">~0.0 TL</span>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">7 Gün Oyun</span>
+          <span id="statWeekGame" class="kpi-val tabular">0s 0dk</span>
+          <span id="statWeekActive" class="kpi-sub tabular">Açık: 0s 0dk</span>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">7 Gün Elektrik</span>
+          <span id="statWeekEnergy" class="kpi-val tabular">0.00 kWh</span>
+          <span id="statWeekTl" class="kpi-sub tabular">~0.0 TL</span>
+        </div>
+      </div>
+      <div class="chart-box">
+        <div class="card-head">
+          <span class="muted">Son 7 Gün Oyun Süresi</span>
+          <span class="muted tabular">3.2 TL/kWh</span>
+        </div>
+        <div id="statsChartBars" class="stats-bars"></div>
       </div>
     </div>
   </div>

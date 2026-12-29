@@ -14,6 +14,7 @@ export function createWatchdog({
   onDownloadShutdown,
   onRestartStreaming,
   onRestartTailscale,
+  onApplyGameProfile,
   onNotify
 }) {
   let idleSeconds = 0;
@@ -27,6 +28,9 @@ export function createWatchdog({
   let consecutiveTsDown = 0;
   let healTimestamps = [];
   let tsHealTimestamps = [];
+  let activeAutoProfile = null;
+  let gamingHoldSec = 0;
+  let idleHoldSec = 0;
   const logs = [];
 
   function addLog(level, message, ts = Date.now()) {
@@ -78,7 +82,7 @@ export function createWatchdog({
     return getState(nowMs);
   }
 
-  function updateSettings({ enabled, idleMinutes, autoHealStreaming, autoHealTailscale } = {}) {
+  function updateSettings({ enabled, idleMinutes, autoHealStreaming, autoHealTailscale, autoGameProfile } = {}) {
     const cfg = getConfig();
     if (typeof enabled === 'boolean') {
       cfg.watchdog.enabled = enabled;
@@ -97,9 +101,32 @@ export function createWatchdog({
     if (typeof autoHealTailscale === 'boolean') {
       cfg.watchdog.autoHealTailscale = autoHealTailscale;
     }
+    if (typeof autoGameProfile === 'boolean') {
+      cfg.watchdog.autoGameProfile = autoGameProfile;
+      activeAutoProfile = null;
+      gamingHoldSec = 0;
+      idleHoldSec = 0;
+    }
     saveConfig(configPath, cfg);
     addLog('info', `Watchdog güncellendi: Oto-Uyku=${cfg.watchdog.enabled ? `${cfg.watchdog.idleMinutes}dk` : 'Kapalı'}, Oto-Kurtarma=${cfg.watchdog.autoHealStreaming ? 'Açık' : 'Kapalı'}, Tailscale=${cfg.watchdog.autoHealTailscale ? 'Açık' : 'Kapalı'}`);
     return getState();
+  }
+
+  function setAutoGameProfile(enabled, nowMs = Date.now()) {
+    const cfg = getConfig();
+    cfg.watchdog.autoGameProfile = Boolean(enabled);
+    activeAutoProfile = null;
+    gamingHoldSec = 0;
+    idleHoldSec = 0;
+    saveConfig(configPath, cfg);
+    addLog(
+      'info',
+      cfg.watchdog.autoGameProfile
+        ? 'Oyun Bazlı Otomatik Mod açıldı (Oyunda Performans+165W, Boşta Dengeli+100W).'
+        : 'Oyun Bazlı Otomatik Mod kapatıldı.',
+      nowMs
+    );
+    return getState(nowMs);
   }
 
   function isCaffeinated(nowMs = Date.now()) {
@@ -237,6 +264,44 @@ export function createWatchdog({
       consecutiveTsDown = 0;
     }
 
+    // Auto Game Profile (Gaming -> Performance + 165W, Idle -> Balanced + 100W)
+    if (cfg.watchdog.autoGameProfile) {
+      const isGaming = Boolean(
+        snapshot?.stream?.activeSession ||
+        (snapshot?.gpu?.encoderPct ?? 0) >= 5 ||
+        (snapshot?.gpu?.loadPct ?? 0) >= 35
+      );
+      if (isGaming) {
+        gamingHoldSec += deltaSec;
+        idleHoldSec = 0;
+        if (gamingHoldSec >= 8 && activeAutoProfile !== 'gaming') {
+          activeAutoProfile = 'gaming';
+          try {
+            await onApplyGameProfile?.('gaming');
+            addLog('info', 'Oyun algılandı: Performans + 165W profiline geçildi.', nowMs);
+          } catch (err) {
+            addLog('warn', `Otomatik oyun profili hatası: ${err.message}`, nowMs);
+          }
+        }
+      } else {
+        idleHoldSec += deltaSec;
+        gamingHoldSec = 0;
+        if (idleHoldSec >= 120 && activeAutoProfile !== 'idle') {
+          activeAutoProfile = 'idle';
+          try {
+            await onApplyGameProfile?.('idle');
+            addLog('info', 'Sistem boşta: Dengeli + 100W sessiz profiline geçildi.', nowMs);
+          } catch (err) {
+            addLog('warn', `Otomatik boşta profili hatası: ${err.message}`, nowMs);
+          }
+        }
+      }
+    } else {
+      activeAutoProfile = null;
+      gamingHoldSec = 0;
+      idleHoldSec = 0;
+    }
+
     return getState(nowMs);
   }
 
@@ -254,6 +319,8 @@ export function createWatchdog({
       idleMinutes: cfg.watchdog.idleMinutes,
       autoHealStreaming: cfg.watchdog.autoHealStreaming,
       autoHealTailscale: cfg.watchdog.autoHealTailscale !== false,
+      autoGameProfile: Boolean(cfg.watchdog.autoGameProfile),
+      activeAutoProfile,
       idleSeconds,
       remainingSec,
       caffeinate: {
@@ -274,6 +341,7 @@ export function createWatchdog({
     evaluate,
     setCaffeinate,
     setDownloadAutoShutdown,
+    setAutoGameProfile,
     updateSettings,
     getState,
     addLog,

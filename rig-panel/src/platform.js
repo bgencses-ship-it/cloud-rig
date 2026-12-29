@@ -25,6 +25,23 @@ export const PROTECTED_PROCESS_NAMES = new Set([
   'node'
 ]);
 
+export const RAM_BOOST_ALLOWLIST = new Set([
+  'chrome',
+  'msedge',
+  'brave',
+  'opera',
+  'firefox',
+  'discord',
+  'spotify',
+  'epicgameslauncher',
+  'riotclientservices',
+  'onedrive',
+  'teams',
+  'ms-teams',
+  'slack',
+  'whatsapp'
+]);
+
 export function isProtectedProcess(name, pid) {
   if (!Number.isInteger(pid) || pid <= 4) return true;
   if (!name) return true;
@@ -138,6 +155,10 @@ function createMockAdapter() {
   let tick = 0;
   let lastAction = null;
   let powerPlan = 'performance';
+  let mockPowerLimitW = 165;
+  let mockVolume = 65;
+  let mockMuted = false;
+  let lastClipboard = '';
   const services = {
     streaming: { name: 'SunshineService', displayName: 'Sunshine', installed: true, running: true },
     tailscale: { name: 'Tailscale', displayName: 'Tailscale', installed: true, running: true },
@@ -204,7 +225,7 @@ function createMockAdapter() {
           vramUsedMb,
           vramTotalMb: 16384,
           powerW,
-          powerLimitW: 320,
+          powerLimitW: mockPowerLimitW,
           fanPct,
           pstate: streamActive ? 'P0' : 'P8'
         },
@@ -342,6 +363,127 @@ function createMockAdapter() {
       const allowed = new Set(['enter', 'esc', 'space', 'alt_f4']);
       if (!allowed.has(key)) throw new Error(`Geçersiz tuş: ${key}`);
       return { ok: true, key, simulated: true, message: `${key.toUpperCase()} tuşu gönderildi (Simülasyon).` };
+    },
+    async setGpuPowerLimit(watts) {
+      const w = Math.round(Number(watts));
+      if (!Number.isFinite(w) || w < 100 || w > 180) {
+        throw new Error('GPU güç limiti 100W ile 180W arasında olmalıdır.');
+      }
+      mockPowerLimitW = w;
+      return { ok: true, watts: w, simulated: true, message: `GPU güç limiti ${w}W olarak ayarlandı (Simülasyon).` };
+    },
+    async clickScreen(normX, normY, button = 'left') {
+      const x = Number(normX);
+      const y = Number(normY);
+      if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1) {
+        throw new Error('Geçersiz ekran koordinatı.');
+      }
+      if (!['left', 'right', 'double'].includes(button)) {
+        throw new Error(`Geçersiz fare tuşu: ${button}`);
+      }
+      return { ok: true, x, y, button, simulated: true, message: `Tıklandı (${button}) (Simülasyon).` };
+    },
+    async setClipboard(text) {
+      if (typeof text !== 'string' || !text.trim()) {
+        throw new Error('Panoya kopyalanacak metin boş olamaz.');
+      }
+      if (text.length > 20000) {
+        throw new Error('Metin çok uzun (en fazla 20.000 karakter).');
+      }
+      lastClipboard = text;
+      return { ok: true, length: lastClipboard.length, simulated: true, message: 'PC panosuna kopyalandı (Simülasyon).' };
+    },
+    async typeText(text) {
+      if (typeof text !== 'string' || !text.trim()) {
+        throw new Error('Yazılacak metin boş olamaz.');
+      }
+      if (text.length > 2000) {
+        throw new Error('Metin çok uzun (en fazla 2.000 karakter).');
+      }
+      return { ok: true, length: text.length, simulated: true, message: 'Metin yazıldı (Simülasyon).' };
+    },
+    async setVolume({ level, mute } = {}) {
+      const hasMute = typeof mute === 'boolean';
+      const hasLevel = level !== undefined && level !== null && level !== '';
+      if (!hasMute && !hasLevel) {
+        throw new Error('Ses seviyesi veya sessize alma bilgisi gerekli.');
+      }
+      if (hasLevel) {
+        const lvl = Math.round(Number(level));
+        if (!Number.isFinite(lvl) || lvl < 0 || lvl > 100) {
+          throw new Error('Ses seviyesi 0 ile 100 arasında olmalıdır.');
+        }
+        mockVolume = lvl;
+      }
+      if (hasMute) {
+        mockMuted = mute;
+      }
+      return {
+        ok: true,
+        level: mockVolume,
+        mute: mockMuted,
+        simulated: true,
+        message: mockMuted ? 'Ses kapatıldı (Simülasyon).' : `Ses seviyesi %${mockVolume} (Simülasyon).`
+      };
+    },
+    async ramBoost() {
+      const closed = [];
+      let freedMb = 0;
+      const kept = [];
+      for (const proc of mockProcesses) {
+        const base = String(proc.name || '').toLowerCase().replace(/\.exe$/i, '');
+        if (!isProtectedProcess(proc.name, proc.pid) && RAM_BOOST_ALLOWLIST.has(base)) {
+          closed.push(proc.name);
+          freedMb += proc.ramMb || 0;
+        } else {
+          kept.push(proc);
+        }
+      }
+      mockProcesses = kept;
+      return {
+        ok: true,
+        closedCount: closed.length,
+        freedMb,
+        closedNames: closed,
+        simulated: true,
+        message: closed.length > 0
+          ? `${closed.length} gereksiz uygulama kapatıldı, ~${freedMb} MB RAM açıldı (Simülasyon).`
+          : 'Kapatılacak gereksiz arka plan uygulaması bulunamadı (Simülasyon).'
+      };
+    },
+    async emergencyRecover(kind) {
+      if (kind !== 'explorer' && kind !== 'gpu_driver') {
+        throw new Error(`Geçersiz kurtarma komutu: ${kind}`);
+      }
+      return {
+        ok: true,
+        kind,
+        simulated: true,
+        message: kind === 'explorer'
+          ? 'Windows Explorer yeniden başlatıldı (Simülasyon).'
+          : 'GPU sürücüsü sıfırlama sinyali gönderildi (Simülasyon).'
+      };
+    },
+    async saveUploadedFile(fileName, dataBase64) {
+      const base = path.basename(String(fileName || '')).replace(/[^a-zA-Z0-9._\-\sçğıöşüÇĞİÖŞÜ]/g, '_').trim();
+      if (!base || base === '.' || base === '..') {
+        throw new Error('Geçersiz dosya adı.');
+      }
+      const buf = Buffer.from(String(dataBase64 || ''), 'base64');
+      if (buf.length === 0) {
+        throw new Error('Dosya içeriği boş.');
+      }
+      if (buf.length > 3 * 1024 * 1024) {
+        throw new Error('Dosya boyutu 3 MB sınırını aşıyor.');
+      }
+      return {
+        ok: true,
+        fileName: base,
+        sizeBytes: buf.length,
+        savedPath: `C:\\Users\\Safak\\Downloads\\${base}`,
+        simulated: true,
+        message: `${base} indirilenlere kaydedildi (Simülasyon).`
+      };
     }
   };
 }
@@ -361,6 +503,26 @@ function createWindowsAdapter() {
   let lastPowerPlanQueryMs = 0;
   let detectedStreamingService = null;
   const nvidiaSmiPath = findNvidiaSmiPath();
+
+  async function runInteractivePs(taskName, psContent, timeoutMs = 8000) {
+    const tmpDir = path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'CloudRig');
+    fs.mkdirSync(tmpDir, { recursive: true });
+    const scriptPath = path.join(tmpDir, `${taskName}.ps1`);
+    const vbsPath = path.join(tmpDir, `${taskName}.vbs`);
+    fs.writeFileSync(scriptPath, psContent, 'utf8');
+    const runnerPs = `
+      $ErrorActionPreference = 'Stop'
+      $vbs = 'CreateObject("WScript.Shell").Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -File ""${scriptPath.replace(/'/g, "''")}""", 0, False'
+      [System.IO.File]::WriteAllText('${vbsPath.replace(/'/g, "''")}', $vbs)
+      $arg = '//B //Nologo "${vbsPath.replace(/'/g, "''")}"'
+      $act = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument $arg
+      $prin = New-ScheduledTaskPrincipal -GroupId 'BUILTIN\\Users' -RunLevel Highest
+      $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+      Register-ScheduledTask -TaskName '${taskName}' -Action $act -Principal $prin -Settings $set -Force | Out-Null
+      Start-ScheduledTask -TaskName '${taskName}'
+    `;
+    await execFileAsync('powershell.exe', ['-NoProfile', '-Command', runnerPs], { timeout: timeoutMs });
+  }
 
   async function queryNetworkSpeed() {
     const now = Date.now();
@@ -1002,6 +1164,323 @@ public class KeyInject {
       `;
       await execFileAsync('powershell.exe', ['-NoProfile', '-Command', runnerPs], { timeout: 6000 });
       return { ok: true, key, message: `${key.toUpperCase()} tuşu gönderildi.` };
+    },
+    async setGpuPowerLimit(watts) {
+      const w = Math.round(Number(watts));
+      if (!Number.isFinite(w) || w < 100 || w > 180) {
+        throw new Error('GPU güç limiti 100W ile 180W arasında olmalıdır.');
+      }
+      await execFileAsync(nvidiaSmiPath, ['-pl', String(w)], { timeout: 5000 });
+      return { ok: true, watts: w, message: `RTX güç limiti ${w}W olarak ayarlandı.` };
+    },
+    async clickScreen(normX, normY, button = 'left') {
+      const x = Number(normX);
+      const y = Number(normY);
+      if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1) {
+        throw new Error('Geçersiz ekran koordinatı.');
+      }
+      if (!['left', 'right', 'double'].includes(button)) {
+        throw new Error(`Geçersiz fare tuşu: ${button}`);
+      }
+      const clickPs = `
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Threading;
+public class MouseInject {
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int nIndex);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
+  public static void DoClick(double nx, double ny, string btn) {
+    SetProcessDPIAware();
+    int w = GetSystemMetrics(0);
+    int h = GetSystemMetrics(1);
+    if (w <= 0 || h <= 0) return;
+    int px = (int)Math.Round(nx * w);
+    int py = (int)Math.Round(ny * h);
+    SetCursorPos(px, py);
+    Thread.Sleep(40);
+    if (btn == "right") {
+      mouse_event(0x0008, 0, 0, 0, UIntPtr.Zero);
+      Thread.Sleep(35);
+      mouse_event(0x0010, 0, 0, 0, UIntPtr.Zero);
+    } else if (btn == "double") {
+      mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
+      Thread.Sleep(30);
+      mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+      Thread.Sleep(70);
+      mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
+      Thread.Sleep(30);
+      mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+    } else {
+      mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
+      Thread.Sleep(35);
+      mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+    }
+  }
+}
+"@
+[MouseInject]::DoClick(${x.toFixed(6)}, ${y.toFixed(6)}, '${button}')
+`;
+      await runInteractivePs('CloudRigMouseClick', clickPs, 7000);
+      return { ok: true, x, y, button, message: `Ekran tıklandı (${button}).` };
+    },
+    async setClipboard(text) {
+      if (typeof text !== 'string' || !text.trim()) {
+        throw new Error('Panoya kopyalanacak metin boş olamaz.');
+      }
+      if (text.length > 20000) {
+        throw new Error('Metin çok uzun (en fazla 20.000 karakter).');
+      }
+      const tmpDir = path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'CloudRig');
+      fs.mkdirSync(tmpDir, { recursive: true });
+      const clipTxtPath = path.join(tmpDir, 'clip.txt');
+      fs.writeFileSync(clipTxtPath, text, 'utf8');
+      const clipPs = `$t = Get-Content -Path '${clipTxtPath.replace(/'/g, "''")}' -Raw -Encoding UTF8; Set-Clipboard -Value $t`;
+      await runInteractivePs('CloudRigClip', clipPs, 7000);
+      return { ok: true, length: text.length, message: 'Metin PC panosuna kopyalandı.' };
+    },
+    async typeText(text) {
+      if (typeof text !== 'string' || !text.trim()) {
+        throw new Error('Yazılacak metin boş olamaz.');
+      }
+      if (text.length > 2000) {
+        throw new Error('Metin çok uzun (en fazla 2.000 karakter).');
+      }
+      const tmpDir = path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'CloudRig');
+      fs.mkdirSync(tmpDir, { recursive: true });
+      const typeTxtPath = path.join(tmpDir, 'type.txt');
+      fs.writeFileSync(typeTxtPath, text, 'utf8');
+      const typePs = `
+$t = Get-Content -Path '${typeTxtPath.replace(/'/g, "''")}' -Raw -Encoding UTF8
+Set-Clipboard -Value $t
+Start-Sleep -Milliseconds 60
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Threading;
+public class PasteInject {
+  [DllImport("user32.dll")] static extern uint MapVirtualKey(uint uCode, uint uMapType);
+  [DllImport("user32.dll")] static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+  const uint KEYEVENTF_KEYUP = 0x0002;
+  public static void Paste() {
+    byte ctrl = (byte)MapVirtualKey(0x11, 0);
+    byte vkey = (byte)MapVirtualKey(0x56, 0);
+    keybd_event(0x11, ctrl, 0, UIntPtr.Zero);
+    Thread.Sleep(35);
+    keybd_event(0x56, vkey, 0, UIntPtr.Zero);
+    Thread.Sleep(45);
+    keybd_event(0x56, vkey, KEYEVENTF_KEYUP, UIntPtr.Zero);
+    Thread.Sleep(35);
+    keybd_event(0x11, ctrl, KEYEVENTF_KEYUP, UIntPtr.Zero);
+  }
+}
+"@
+[PasteInject]::Paste()
+`;
+      await runInteractivePs('CloudRigTypeText', typePs, 7000);
+      return { ok: true, length: text.length, message: 'Metin PC\'ye yazıldı.' };
+    },
+    async setVolume({ level, mute } = {}) {
+      const hasMute = typeof mute === 'boolean';
+      const hasLevel = level !== undefined && level !== null && level !== '';
+      if (!hasMute && !hasLevel) {
+        throw new Error('Ses seviyesi veya sessize alma bilgisi gerekli.');
+      }
+      let lvl = null;
+      if (hasLevel) {
+        lvl = Math.round(Number(level));
+        if (!Number.isFinite(lvl) || lvl < 0 || lvl > 100) {
+          throw new Error('Ses seviyesi 0 ile 100 arasında olmalıdır.');
+        }
+      }
+      const volScalar = lvl !== null ? (lvl / 100).toFixed(2) : '-1';
+      const muteVal = hasMute ? (mute ? '1' : '0') : '-1';
+      const volPs = `
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+[Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioEndpointVolume {
+  int NotImpl1(); int NotImpl2(); int NotImpl3(); int NotImpl4();
+  int SetMasterVolumeLevelScalar(float fLevel, Guid pguidEventContext);
+  int NotImpl5();
+  int GetMasterVolumeLevelScalar(out float pfLevel);
+  int NotImpl6(); int NotImpl7(); int NotImpl8(); int NotImpl9();
+  int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, Guid pguidEventContext);
+  int GetMute(out bool pbMute);
+}
+[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDevice {
+  int Activate(ref Guid iid, int dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
+}
+[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceEnumerator {
+  int NotImpl1();
+  int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppDevice);
+}
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+class MMDeviceEnumeratorComObject {}
+public class AudioCtrl {
+  public static void Apply(float scalar, int muteFlag) {
+    var enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+    IMMDevice dev;
+    enumerator.GetDefaultAudioEndpoint(0, 1, out dev);
+    var iid = typeof(IAudioEndpointVolume).GUID;
+    object epvObj;
+    dev.Activate(ref iid, 23, IntPtr.Zero, out epvObj);
+    var epv = (IAudioEndpointVolume)epvObj;
+    if (scalar >= 0f) epv.SetMasterVolumeLevelScalar(scalar, Guid.Empty);
+    if (muteFlag >= 0) epv.SetMute(muteFlag == 1, Guid.Empty);
+  }
+}
+"@
+[AudioCtrl]::Apply(${volScalar}f, ${muteVal})
+`;
+      await runInteractivePs('CloudRigAudioVol', volPs, 7000);
+      return {
+        ok: true,
+        level: lvl,
+        mute: hasMute ? mute : undefined,
+        message: hasMute
+          ? (mute ? 'PC sesi kapatıldı.' : 'PC sesi açıldı.')
+          : `Ses seviyesi %${lvl} olarak ayarlandı.`
+      };
+    },
+    async ramBoost() {
+      const { stdout } = await execFileAsync('tasklist.exe', ['/FO', 'CSV', '/NH'], {
+        timeout: 4000,
+        maxBuffer: 2 * 1024 * 1024
+      });
+      const targets = [];
+      for (const rawLine of String(stdout || '').split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line || !line.startsWith('"')) continue;
+        const cols = line.slice(1, -1).split('","');
+        if (cols.length < 5) continue;
+        const name = cols[0].trim();
+        const pid = Number.parseInt(cols[1].trim(), 10);
+        const kbDigits = cols[4].replace(/[^\d]/g, '');
+        const ramMb = kbDigits ? Math.round(Number.parseInt(kbDigits, 10) / 1024) : 0;
+        const base = name.toLowerCase().replace(/\.exe$/i, '');
+        if (!isProtectedProcess(name, pid) && RAM_BOOST_ALLOWLIST.has(base)) {
+          targets.push({ pid, name, ramMb });
+        }
+      }
+      let closedCount = 0;
+      let freedMb = 0;
+      const closedSet = new Set();
+      for (const t of targets) {
+        try {
+          await execFileAsync('taskkill.exe', ['/PID', String(t.pid), '/F'], { timeout: 3000 });
+          closedCount += 1;
+          freedMb += t.ramMb;
+          closedSet.add(t.name);
+        } catch {
+          // ignore already exited
+        }
+      }
+      lastProcessesQueryMs = 0;
+      return {
+        ok: true,
+        closedCount,
+        freedMb,
+        closedNames: Array.from(closedSet),
+        message: closedCount > 0
+          ? `${closedCount} gereksiz süreç kapatıldı, ~${freedMb} MB RAM açıldı.`
+          : 'Kapatılacak gereksiz arka plan uygulaması bulunamadı.'
+      };
+    },
+    async emergencyRecover(kind) {
+      if (kind === 'explorer') {
+        await runInteractivePs(
+          'CloudRigRecover',
+          'Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 600; Start-Process explorer.exe',
+          7000
+        );
+        return { ok: true, kind, message: 'Windows Explorer yeniden başlatıldı.' };
+      }
+      if (kind === 'gpu_driver') {
+        const gpuResetPs = `
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Threading;
+public class GpuResetInject {
+  [DllImport("user32.dll")] static extern uint MapVirtualKey(uint uCode, uint uMapType);
+  [DllImport("user32.dll")] static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+  const uint KEYEVENTF_KEYUP = 0x0002;
+  public static void Trigger() {
+    byte lwin = (byte)MapVirtualKey(0x5B, 0);
+    byte ctrl = (byte)MapVirtualKey(0x11, 0);
+    byte shift = (byte)MapVirtualKey(0x10, 0);
+    byte bkey = (byte)MapVirtualKey(0x42, 0);
+    keybd_event(0x5B, lwin, 0, UIntPtr.Zero);
+    keybd_event(0x11, ctrl, 0, UIntPtr.Zero);
+    keybd_event(0x10, shift, 0, UIntPtr.Zero);
+    Thread.Sleep(40);
+    keybd_event(0x42, bkey, 0, UIntPtr.Zero);
+    Thread.Sleep(60);
+    keybd_event(0x42, bkey, KEYEVENTF_KEYUP, UIntPtr.Zero);
+    keybd_event(0x10, shift, KEYEVENTF_KEYUP, UIntPtr.Zero);
+    keybd_event(0x11, ctrl, KEYEVENTF_KEYUP, UIntPtr.Zero);
+    keybd_event(0x5B, lwin, KEYEVENTF_KEYUP, UIntPtr.Zero);
+  }
+}
+"@
+[GpuResetInject]::Trigger()
+`;
+        await runInteractivePs('CloudRigGpuReset', gpuResetPs, 7000);
+        return { ok: true, kind, message: 'GPU sürücüsü sıfırlama (Win+Ctrl+Shift+B) gönderildi.' };
+      }
+      throw new Error(`Geçersiz kurtarma komutu: ${kind}`);
+    },
+    async saveUploadedFile(fileName, dataBase64) {
+      const base = path.basename(String(fileName || '')).replace(/[^a-zA-Z0-9._\-\sçğıöşüÇĞİÖŞÜ]/g, '_').trim();
+      if (!base || base === '.' || base === '..') {
+        throw new Error('Geçersiz dosya adı.');
+      }
+      const buf = Buffer.from(String(dataBase64 || ''), 'base64');
+      if (buf.length === 0) {
+        throw new Error('Dosya içeriği boş.');
+      }
+      if (buf.length > 3 * 1024 * 1024) {
+        throw new Error('Dosya boyutu 3 MB sınırını aşıyor.');
+      }
+      let targetDir = 'C:\\Users\\Public\\Downloads';
+      try {
+        const usersRoot = 'C:\\Users';
+        const skip = new Set(['public', 'default', 'default user', 'all users']);
+        const dirs = fs.readdirSync(usersRoot, { withFileTypes: true })
+          .filter((d) => d.isDirectory() && !skip.has(d.name.toLowerCase()))
+          .map((d) => d.name);
+        dirs.sort((a, b) => (a.toLowerCase() === 'safak' ? -1 : b.toLowerCase() === 'safak' ? 1 : 0));
+        for (const u of dirs) {
+          const dl = path.join(usersRoot, u, 'Downloads');
+          if (fs.existsSync(dl)) {
+            targetDir = dl;
+            break;
+          }
+        }
+      } catch {
+        // fallback to Public Downloads
+      }
+      fs.mkdirSync(targetDir, { recursive: true });
+      let targetPath = path.join(targetDir, base);
+      if (fs.existsSync(targetPath)) {
+        const ext = path.extname(base);
+        const stem = ext ? base.slice(0, -ext.length) : base;
+        targetPath = path.join(targetDir, `${stem}_${Date.now()}${ext}`);
+      }
+      fs.writeFileSync(targetPath, buf);
+      return {
+        ok: true,
+        fileName: path.basename(targetPath),
+        sizeBytes: buf.length,
+        savedPath: targetPath,
+        message: `${path.basename(targetPath)} (${Math.max(1, Math.round(buf.length / 1024))} KB) Downloads klasörüne kaydedildi.`
+      };
     }
   };
 }

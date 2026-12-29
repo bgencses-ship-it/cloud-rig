@@ -11,6 +11,7 @@ let cloudSwitchCode = 'switch_2';
 let currentState = null;
 let pendingConfirmFn = null;
 let toastTimer = null;
+let screenClickMode = 'left';
 
 const TOKEN_STORAGE_KEY = 'cloud_rig_token';
 const PASSKEY_CERT_KEY = 'cloud_rig_passkey_cert';
@@ -525,12 +526,30 @@ function renderState(state) {
     });
   }
 
+  // GPU Power Limit segmented control
+  const plW = Number(gpu.powerLimitW || 0);
+  $('gpuPowerLimitLabel').textContent = plW > 0 ? `${plW} W` : '-- W';
+  const matchedPl = plW > 0 ? (plW <= 117 ? '100' : plW <= 150 ? '135' : '165') : '';
+  $('gpuPowerLimitBar').querySelectorAll('button').forEach((b) => {
+    b.classList.toggle('active', matchedPl && b.dataset.watts === matchedPl);
+  });
+
   // Automation / Watchdog
   $('healStreamLabel').textContent = detectedServer;
   if (watchdog) {
     $('toggleWatchdogSwitch').classList.toggle('on', Boolean(watchdog.enabled));
     $('toggleAutoHealSwitch').classList.toggle('on', Boolean(watchdog.autoHealStreaming));
     $('toggleAutoHealTsSwitch').classList.toggle('on', Boolean(watchdog.autoHealTailscale));
+    $('toggleAutoProfileSwitch').classList.toggle('on', Boolean(watchdog.autoGameProfile));
+    if (watchdog.autoGameProfile) {
+      $('autoProfileSub').textContent = watchdog.activeAutoProfile === 'gaming'
+        ? 'Aktif: Oyunda (165W)'
+        : watchdog.activeAutoProfile === 'idle'
+          ? 'Aktif: Boşta (100W)'
+          : 'Aktif (Oyunda 165W · Boşta 100W)';
+    } else {
+      $('autoProfileSub').textContent = 'Kapalı';
+    }
 
     $('idleMinutesBar').querySelectorAll('button').forEach((b) => {
       b.classList.toggle('active', Number(b.dataset.mins) === Number(watchdog.idleMinutes));
@@ -686,6 +705,42 @@ function renderState(state) {
   if (!$('logsModal').classList.contains('hidden')) {
     renderLogsModal(logs);
   }
+  if (!$('statsModal').classList.contains('hidden') && state.stats) {
+    renderStatsModal(state.stats);
+  }
+}
+
+function renderStatsModal(stats) {
+  if (!stats) return;
+  const today = stats.today || {};
+  const week = stats.weekTotals || {};
+  $('statTodayGame').textContent = formatUptime(today.gamingSec || 0);
+  $('statTodayPeak').textContent = `Peak ${today.peakTempC || 0}°C • ${today.peakPowerW || 0}W`;
+  $('statTodayEnergy').textContent = `${Number(today.kwh || 0).toFixed(2)} kWh`;
+  $('statTodayTl').textContent = `~${Number(today.estimatedTl || 0).toFixed(1)} TL`;
+  $('statWeekGame').textContent = formatUptime(week.gamingSec || 0);
+  $('statWeekActive').textContent = `Açık: ${formatUptime(week.activeSec || 0)}`;
+  $('statWeekEnergy').textContent = `${Number(week.kwh || 0).toFixed(2)} kWh`;
+  $('statWeekTl').textContent = `~${Number(week.estimatedTl || 0).toFixed(1)} TL`;
+
+  const bars = $('statsChartBars');
+  bars.innerHTML = '';
+  const days = stats.last7Days || [];
+  const maxSec = Math.max(60, ...days.map((d) => d.gamingSec || 0));
+  for (const d of days) {
+    const col = document.createElement('div');
+    col.className = 'stats-bar-col';
+    const pct = Math.max(6, Math.round(((d.gamingSec || 0) / maxSec) * 100));
+    const hrsText = d.gamingSec >= 3600
+      ? `${(d.gamingSec / 3600).toFixed(1)}s`
+      : `${Math.round((d.gamingSec || 0) / 60)}dk`;
+    col.innerHTML = `
+      <span class="stats-bar-val tabular">${hrsText}</span>
+      <div class="stats-bar-fill" style="height:${Math.round(pct * 0.55)}px;"></div>
+      <span class="stats-bar-lbl tabular">${d.label}</span>
+    `;
+    bars.appendChild(col);
+  }
 }
 
 function openConfirm(message, fn) {
@@ -731,6 +786,10 @@ document.addEventListener('keydown', (e) => {
     $('plugModal').classList.add('hidden');
     $('updateModal').classList.add('hidden');
     $('logsModal').classList.add('hidden');
+    $('screenModal').classList.add('hidden');
+    $('toolsModal').classList.add('hidden');
+    $('statsModal').classList.add('hidden');
+    $('notifModal').classList.add('hidden');
     closeConfirm();
   }
 });
@@ -787,6 +846,41 @@ $('powerPlanBar').addEventListener('click', async (e) => {
     await loadInitialState();
   } catch (err) {
     showToast(err.message);
+  }
+});
+
+$('gpuPowerLimitBar').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  try {
+    const res = await apiPost('/api/gpu/power-limit', { watts: Number(btn.dataset.watts) });
+    showToast(res.message);
+    await loadInitialState();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+$('toggleAutoProfileSwitch').addEventListener('click', async () => {
+  try {
+    const next = !(currentState?.watchdog?.autoGameProfile);
+    await apiPost('/api/watchdog/auto-profile', { enabled: next });
+    showToast(next ? 'Oyun bazlı otomatik mod açıldı.' : 'Oyun bazlı otomatik mod kapatıldı.');
+    await loadInitialState();
+  } catch (err) { showToast(err.message); }
+});
+
+$('ramBoostBtn').addEventListener('click', async () => {
+  const btn = $('ramBoostBtn');
+  btn.disabled = true;
+  try {
+    const res = await apiPost('/api/system/ram-boost');
+    showToast(res.message);
+    await loadInitialState();
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    btn.disabled = false;
   }
 });
 
@@ -892,6 +986,164 @@ document.querySelectorAll('[data-send-key]').forEach((btn) => {
     }
   });
 });
+
+$('screenClickModeBar').addEventListener('click', (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  screenClickMode = btn.dataset.clickMode || 'left';
+  $('screenClickModeBar').querySelectorAll('button').forEach((b) => {
+    b.classList.toggle('active', b === btn);
+  });
+});
+
+$('screenPreviewImg').addEventListener('click', async (e) => {
+  const img = $('screenPreviewImg');
+  const rect = img.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+  const y = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+  const dot = $('screenClickDot');
+  dot.style.left = `${(x * 100).toFixed(1)}%`;
+  dot.style.top = `${(y * 100).toFixed(1)}%`;
+  dot.classList.remove('hidden');
+  dot.style.animation = 'none';
+  void dot.offsetWidth;
+  dot.style.animation = '';
+  try {
+    const res = await apiPost('/api/screen/click', { x, y, button: screenClickMode });
+    showToast(res.message);
+    setTimeout(loadScreenCapture, 900);
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+async function submitScreenType() {
+  const input = $('screenTypeInput');
+  const text = input.value;
+  if (!text.trim()) return;
+  try {
+    const res = await apiPost('/api/screen/type', { text });
+    input.value = '';
+    showToast(res.message);
+    setTimeout(loadScreenCapture, 900);
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+$('screenTypeSendBtn').addEventListener('click', submitScreenType);
+$('screenTypeInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    submitScreenType();
+  }
+});
+
+// Quick Tools Modal (Volume, Clipboard, File Upload, Emergency Recovery)
+$('openToolsBtn').addEventListener('click', () => $('toolsModal').classList.remove('hidden'));
+$('closeToolsModalBtn').addEventListener('click', () => $('toolsModal').classList.add('hidden'));
+
+$('volumeSlider').addEventListener('input', (e) => {
+  $('volumeValText').textContent = `%${e.target.value}`;
+});
+$('volumeSlider').addEventListener('change', async (e) => {
+  try {
+    const res = await apiPost('/api/audio/volume', { level: Number(e.target.value) });
+    showToast(res.message);
+  } catch (err) { showToast(err.message); }
+});
+$('volMuteBtn').addEventListener('click', async () => {
+  try {
+    const res = await apiPost('/api/audio/volume', { mute: true });
+    showToast(res.message);
+  } catch (err) { showToast(err.message); }
+});
+$('volUnmuteBtn').addEventListener('click', async () => {
+  try {
+    const res = await apiPost('/api/audio/volume', { mute: false });
+    showToast(res.message);
+  } catch (err) { showToast(err.message); }
+});
+
+$('sendClipboardBtn').addEventListener('click', async () => {
+  const input = $('clipboardInput');
+  const text = input.value;
+  if (!text.trim()) {
+    showToast('Panoya göndermek için metin girin.');
+    return;
+  }
+  try {
+    const res = await apiPost('/api/clipboard', { text });
+    input.value = '';
+    showToast(res.message);
+  } catch (err) { showToast(err.message); }
+});
+
+$('uploadFileBtn').addEventListener('click', () => {
+  const file = $('fileUploadInput').files?.[0];
+  if (!file) {
+    showToast('Önce bir dosya seçin.');
+    return;
+  }
+  if (file.size > 3 * 1024 * 1024) {
+    showToast('Dosya boyutu en fazla 3 MB olabilir.');
+    return;
+  }
+  const btn = $('uploadFileBtn');
+  const statusEl = $('uploadStatusText');
+  btn.disabled = true;
+  statusEl.textContent = `${file.name} yükleniyor...`;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try {
+      const resultStr = String(reader.result || '');
+      const base64 = resultStr.includes(',') ? resultStr.split(',')[1] : resultStr;
+      const res = await apiPost('/api/files/upload', { fileName: file.name, dataBase64: base64 });
+      statusEl.textContent = res.message;
+      $('fileUploadInput').value = '';
+      showToast(res.message);
+    } catch (err) {
+      statusEl.textContent = err.message;
+      showToast(err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  reader.onerror = () => {
+    btn.disabled = false;
+    statusEl.textContent = 'Dosya okunamadı.';
+  };
+  reader.readAsDataURL(file);
+});
+
+$('recoverExplorerBtn').addEventListener('click', () => {
+  openConfirm('Windows Explorer yeniden başlatılsın mı?', async () => {
+    const res = await apiPost('/api/system/recover', { kind: 'explorer' });
+    showToast(res.message);
+  });
+});
+
+$('recoverGpuBtn').addEventListener('click', () => {
+  openConfirm('GPU sürücüsü sıfırlama (Win+Ctrl+Shift+B) gönderilsin mi?', async () => {
+    const res = await apiPost('/api/system/recover', { kind: 'gpu_driver' });
+    showToast(res.message);
+  });
+});
+
+// Stats Modal
+$('openStatsBtn').addEventListener('click', async () => {
+  $('statsModal').classList.remove('hidden');
+  if (currentState?.stats) renderStatsModal(currentState.stats);
+  try {
+    const res = await fetch('/api/stats', { headers: authHeaders() });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.stats) renderStatsModal(data.stats);
+  } catch {
+    // keep cached stats
+  }
+});
+$('closeStatsModalBtn').addEventListener('click', () => $('statsModal').classList.add('hidden'));
 
 // Notifications Modal
 $('openNotifBtn').addEventListener('click', () => $('notifModal').classList.remove('hidden'));

@@ -9,6 +9,7 @@ import { createNotifier } from './notifier.js';
 import { createPlatformAdapter } from './platform.js';
 import { createProfileManager } from './profiles.js';
 import { createSmartPlugManager } from './smartplug.js';
+import { createStatsTracker } from './stats.js';
 import { createTelemetryCollector } from './telemetry.js';
 import { createWatchdog } from './watchdog.js';
 import { sendWakeOnLan } from './wol.js';
@@ -123,6 +124,7 @@ export async function createApp(options = {}) {
   const profiles = createProfileManager({ getConfig, configPath });
   const smartPlug = createSmartPlugManager({ getConfig, configPath, isMock });
   const notifier = createNotifier({ getConfig, configPath, isMock });
+  const stats = createStatsTracker({ configPath, isMock });
   const telemetry = createTelemetryCollector(platform, {
     pollIntervalMs: options.pollIntervalMs || 2000
   });
@@ -147,6 +149,15 @@ export async function createApp(options = {}) {
     onRestartTailscale: async () => {
       await platform.restartService('tailscale');
     },
+    onApplyGameProfile: async (mode) => {
+      if (mode === 'gaming') {
+        await platform.setPowerPlan('performance').catch(() => {});
+        await platform.setGpuPowerLimit(165).catch(() => {});
+      } else {
+        await platform.setPowerPlan('balanced').catch(() => {});
+        await platform.setGpuPowerLimit(100).catch(() => {});
+      }
+    },
     onNotify: async (key, title, message, cooldownMs, priority) => {
       await notifier.send(title, message, { key, cooldownMs, priority });
     }
@@ -163,6 +174,7 @@ export async function createApp(options = {}) {
       watchdog: watchdog.getState(),
       smartPlug: smartPlug.getPublicConfig(),
       notifications: notifier.getPublicConfig(),
+      stats: stats.getSummary(),
       githubRepo: config.githubRepo || '',
       logs: watchdog.getLogs()
     };
@@ -170,6 +182,7 @@ export async function createApp(options = {}) {
 
   const unsubscribeTelemetry = telemetry.onUpdate(async ({ snapshot, history }) => {
     try {
+      stats.record(snapshot);
       await watchdog.evaluate(snapshot);
     } catch (err) {
       watchdog.addLog('error', `Watchdog değerlendirme hatası: ${err.message}`);
@@ -402,6 +415,24 @@ export async function createApp(options = {}) {
           return sendJson(res, 200, { ok: true, watchdog: state });
         }
 
+        if (method === 'POST' && pathname === '/api/watchdog/auto-profile') {
+          const body = await readJsonBody(req);
+          const state = watchdog.setAutoGameProfile(Boolean(body?.enabled));
+          return sendJson(res, 200, { ok: true, watchdog: state });
+        }
+
+        if (method === 'GET' && pathname === '/api/stats') {
+          return sendJson(res, 200, { ok: true, stats: stats.getSummary() });
+        }
+
+        if (method === 'POST' && pathname === '/api/gpu/power-limit') {
+          const body = await readJsonBody(req);
+          const result = await platform.setGpuPowerLimit(body?.watts);
+          watchdog.addLog('info', result.message);
+          await telemetry.sample();
+          return sendJson(res, 200, result);
+        }
+
         if (method === 'GET' && pathname === '/api/screen/capture') {
           const shot = await platform.captureScreen();
           res.writeHead(200, {
@@ -415,6 +446,54 @@ export async function createApp(options = {}) {
         if (method === 'POST' && pathname === '/api/screen/key') {
           const body = await readJsonBody(req);
           const result = await platform.sendKey(String(body?.key || '').trim());
+          watchdog.addLog('info', result.message);
+          return sendJson(res, 200, result);
+        }
+
+        if (method === 'POST' && pathname === '/api/screen/click') {
+          const body = await readJsonBody(req);
+          const result = await platform.clickScreen(Number(body?.x), Number(body?.y), body?.button || 'left');
+          return sendJson(res, 200, result);
+        }
+
+        if (method === 'POST' && pathname === '/api/screen/type') {
+          const body = await readJsonBody(req);
+          const result = await platform.typeText(body?.text);
+          watchdog.addLog('info', result.message);
+          return sendJson(res, 200, result);
+        }
+
+        if (method === 'POST' && pathname === '/api/clipboard') {
+          const body = await readJsonBody(req);
+          const result = await platform.setClipboard(body?.text);
+          watchdog.addLog('info', result.message);
+          return sendJson(res, 200, result);
+        }
+
+        if (method === 'POST' && pathname === '/api/audio/volume') {
+          const body = await readJsonBody(req);
+          const result = await platform.setVolume({ level: body?.level, mute: body?.mute });
+          watchdog.addLog('info', result.message);
+          return sendJson(res, 200, result);
+        }
+
+        if (method === 'POST' && pathname === '/api/system/ram-boost') {
+          const result = await platform.ramBoost();
+          watchdog.addLog('info', result.message);
+          await telemetry.sample();
+          return sendJson(res, 200, result);
+        }
+
+        if (method === 'POST' && pathname === '/api/system/recover') {
+          const body = await readJsonBody(req);
+          const result = await platform.emergencyRecover(body?.kind);
+          watchdog.addLog('warn', result.message);
+          return sendJson(res, 200, result);
+        }
+
+        if (method === 'POST' && pathname === '/api/files/upload') {
+          const body = await readJsonBody(req, 5 * 1024 * 1024);
+          const result = await platform.saveUploadedFile(body?.fileName, body?.dataBase64);
           watchdog.addLog('info', result.message);
           return sendJson(res, 200, result);
         }
@@ -558,6 +637,7 @@ export async function createApp(options = {}) {
 
   async function close() {
     clearInterval(keepAliveTimer);
+    stats.flush(true);
     telemetry.stop();
     unsubscribeTelemetry();
     for (const client of sseClients) {
