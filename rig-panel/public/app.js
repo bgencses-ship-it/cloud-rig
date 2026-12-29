@@ -13,6 +13,67 @@ let pendingConfirmFn = null;
 let toastTimer = null;
 
 const TOKEN_STORAGE_KEY = 'cloud_rig_token';
+const PASSKEY_CERT_KEY = 'cloud_rig_passkey_cert';
+const PASSKEY_CID_KEY = 'cloud_rig_passkey_cid';
+
+function biometricLabel() {
+  const ua = navigator.userAgent || '';
+  if (/iPhone|iPad/i.test(ua)) return 'Face ID';
+  if (/Macintosh|Mac OS/i.test(ua)) return 'Touch ID';
+  return 'Biyometrik';
+}
+
+function supportsPasskey() {
+  return Boolean(window.PublicKeyCredential && navigator.credentials && window.isSecureContext);
+}
+
+function hasStoredPasskey() {
+  try {
+    return Boolean(localStorage.getItem(PASSKEY_CERT_KEY) && localStorage.getItem(PASSKEY_CID_KEY));
+  } catch {
+    return false;
+  }
+}
+
+function bufToB64url(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function b64urlToUint8(str) {
+  const norm = String(str || '').replace(/-/g, '+').replace(/_/g, '/');
+  const pad = norm.length % 4 === 0 ? '' : '='.repeat(4 - (norm.length % 4));
+  const bin = atob(norm + pad);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function syncPasskeyButtons() {
+  const label = biometricLabel();
+  const canUse = supportsPasskey() && isCloudMode;
+  const enrolled = hasStoredPasskey();
+
+  const loginBtn = $('passkeyLoginBtn');
+  if (loginBtn) {
+    loginBtn.textContent = `${label} ile Giriş`;
+    loginBtn.classList.toggle('hidden', !(canUse && enrolled));
+  }
+
+  const dashBtn = $('setupPasskeyBtn');
+  if (dashBtn) {
+    dashBtn.textContent = enrolled ? `${label} ✓` : `${label} Ekle`;
+    dashBtn.classList.toggle('hidden', !canUse);
+  }
+
+  const offBtn = $('offlineSetupPasskeyBtn');
+  if (offBtn) {
+    offBtn.textContent = enrolled ? `${label} Güncelle ✓` : `${label} Ekle`;
+    offBtn.classList.toggle('hidden', !canUse);
+  }
+}
 
 function getStoredToken() {
   try {
@@ -87,6 +148,7 @@ function showLoginOverlay(msg = '') {
   $('loginError').textContent = msg;
   pinBuffer = '';
   renderPinDisplay();
+  syncPasskeyButtons();
 }
 
 function showOfflineOverlay(customStatus = '') {
@@ -131,6 +193,7 @@ function showOfflineOverlay(customStatus = '') {
   $('offlineMacText').textContent = localStorage.getItem('rig_mac') || 'F0:2F:74:34:F6:57';
   const cachedWebhook = localStorage.getItem('rig_plug_webhook');
   $('offlinePlugWakeBtn').classList.toggle('hidden', isCloudMode || !cachedWebhook);
+  syncPasskeyButtons();
 }
 
 function showDashboard() {
@@ -140,6 +203,7 @@ function showDashboard() {
   $('dashboard').classList.remove('hidden');
   $('openUpdateBtn').classList.remove('hidden');
   $('logoutBtn').classList.remove('hidden');
+  syncPasskeyButtons();
 }
 
 function startLiveUpdates() {
@@ -1004,6 +1068,123 @@ $('offlineCloudOffBtn').addEventListener('click', () => {
     $('offlineStatusText').textContent = 'Akıllı priz kapatıldı.';
   });
 });
+
+async function registerPasskey() {
+  const label = biometricLabel();
+  if (!supportsPasskey()) {
+    showToast(`${label} bu tarayıcıda desteklenmiyor.`);
+    return;
+  }
+  try {
+    const optRes = await fetch('/api/auth/passkey/options', { headers: authHeaders() });
+    const opts = await optRes.json();
+    if (!optRes.ok || !opts.ok) throw new Error(opts.error || 'Biyometrik başlatılamadı.');
+
+    const cred = await navigator.credentials.create({
+      publicKey: {
+        challenge: b64urlToUint8(opts.challenge),
+        rp: { id: opts.rpId, name: opts.rpName || 'Cloud Rig' },
+        user: {
+          id: new TextEncoder().encode('safak-cloud-rig-user'),
+          name: 'Safak-PC',
+          displayName: 'Cloud Rig'
+        },
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+        authenticatorSelection: {
+          authenticatorAttachment: 'platform',
+          userVerification: 'required',
+          residentKey: 'preferred'
+        },
+        timeout: 60000,
+        attestation: 'none'
+      }
+    });
+    if (!cred || !cred.response || typeof cred.response.getPublicKey !== 'function') {
+      throw new Error('Tarayıcı donanım anahtarı döndürmedi.');
+    }
+    const spki = cred.response.getPublicKey();
+    if (!spki) throw new Error('Genel anahtar okunamadı.');
+
+    const saveRes = await apiPost('/api/auth/passkey/register', {
+      challengeToken: opts.challengeToken,
+      credentialId: bufToB64url(cred.rawId),
+      clientDataJSON: bufToB64url(cred.response.clientDataJSON),
+      publicKeySpki: bufToB64url(spki)
+    });
+    localStorage.setItem(PASSKEY_CERT_KEY, saveRes.passkeyCert);
+    localStorage.setItem(PASSKEY_CID_KEY, saveRes.credentialId);
+    syncPasskeyButtons();
+    showToast(`${label} başarıyla tanımlandı!`);
+  } catch (err) {
+    if (err?.name === 'NotAllowedError') {
+      showToast(`${label} işlemi iptal edildi.`);
+    } else {
+      showToast(err?.message || `${label} tanımlanamadı.`);
+    }
+  }
+}
+
+async function loginWithPasskey() {
+  const label = biometricLabel();
+  const cert = localStorage.getItem(PASSKEY_CERT_KEY);
+  const cid = localStorage.getItem(PASSKEY_CID_KEY);
+  if (!cert || !cid) return;
+  $('loginError').textContent = '';
+  try {
+    const optRes = await fetch('/api/auth/passkey/options');
+    const opts = await optRes.json();
+    if (!optRes.ok || !opts.ok) throw new Error(opts.error || 'Biyometrik başlatılamadı.');
+
+    const assertion = await navigator.credentials.get({
+      publicKey: {
+        challenge: b64urlToUint8(opts.challenge),
+        rpId: opts.rpId,
+        allowCredentials: [{ id: b64urlToUint8(cid), type: 'public-key', transports: ['internal'] }],
+        userVerification: 'required',
+        timeout: 60000
+      }
+    });
+    if (!assertion || !assertion.response) throw new Error(`${label} doğrulanamadı.`);
+
+    const res = await fetch('/api/auth/passkey/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        challengeToken: opts.challengeToken,
+        passkeyCert: cert,
+        credentialId: bufToB64url(assertion.rawId),
+        clientDataJSON: bufToB64url(assertion.response.clientDataJSON),
+        authenticatorData: bufToB64url(assertion.response.authenticatorData),
+        signature: bufToB64url(assertion.response.signature)
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || `${label} girişi başarısız.`);
+    }
+    if (data.token) setStoredToken(data.token);
+    if (data.cloud) {
+      isCloudMode = true;
+      hasCloudPlug = Boolean(data.hasCloudPlug);
+      if (data.switchCode) cloudSwitchCode = data.switchCode;
+      if (!data.online) {
+        showOfflineOverlay(data.upstreamConfigured === false ? 'PC kapalı (uzaktan köprü bekleniyor).' : '');
+        return;
+      }
+    }
+    showDashboard();
+    await loadInitialState();
+    startLiveUpdates();
+  } catch (err) {
+    if (err?.name !== 'NotAllowedError') {
+      $('loginError').textContent = err?.message || `${label} girişi başarısız.`;
+    }
+  }
+}
+
+$('passkeyLoginBtn').addEventListener('click', loginWithPasskey);
+$('setupPasskeyBtn').addEventListener('click', registerPasskey);
+$('offlineSetupPasskeyBtn').addEventListener('click', registerPasskey);
 
 $('offlineLogoutBtn').addEventListener('click', async () => {
   setStoredToken('');

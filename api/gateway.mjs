@@ -92,6 +92,30 @@ function clearCookie() {
   return `${COOKIE_NAME}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`;
 }
 
+function signBlob(obj, secret) {
+  const payload = Buffer.from(JSON.stringify(obj)).toString('base64url');
+  const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyBlob(token, secret) {
+  if (!token || !secret || !token.includes('.')) return null;
+  const [payload, sig] = token.split('.');
+  const expected = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+  if (!safeEqual(sig, expected)) return null;
+  try {
+    return JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function b64urlToBuf(str) {
+  const norm = String(str || '').replace(/-/g, '+').replace(/_/g, '/');
+  const pad = norm.length % 4 === 0 ? '' : '='.repeat(4 - (norm.length % 4));
+  return Buffer.from(norm + pad, 'base64');
+}
+
 function hasTuyaConfig() {
   return Boolean(
     process.env.TUYA_ACCESS_ID &&
@@ -334,6 +358,135 @@ async function handle(request) {
 
   if (method === 'POST' && route === 'auth/logout') {
     return json({ ok: true }, 200, { 'Set-Cookie': clearCookie() });
+  }
+
+  // 1b. WebAuthn / Passkey (Touch ID on Mac & Face ID on iPhone)
+  if (method === 'GET' && route === 'auth/passkey/options') {
+    const secret = getSessionSecret();
+    if (!secret) return json({ ok: false, error: 'Sunucu secret eksik.' }, 500);
+    const challenge = crypto.randomBytes(32).toString('base64url');
+    const rpId = url.hostname;
+    const challengeToken = signBlob({
+      challenge,
+      rpId,
+      exp: Math.floor(Date.now() / 1000) + 120
+    }, secret);
+    return json({ ok: true, challenge, challengeToken, rpId, rpName: 'Cloud Rig' });
+  }
+
+  if (method === 'POST' && route === 'auth/passkey/register') {
+    if (!isAuthed(request)) {
+      return json({ ok: false, error: 'Biyometrik tanımlamak için önce PIN ile giriş yapın.' }, 401);
+    }
+    const secret = getSessionSecret();
+    const body = await request.json().catch(() => ({}));
+    const ch = verifyBlob(body?.challengeToken, secret);
+    if (!ch || ch.exp < Math.floor(Date.now() / 1000)) {
+      return json({ ok: false, error: 'Doğrulama süresi doldu, tekrar deneyin.' }, 400);
+    }
+    const clientDataBuf = b64urlToBuf(body?.clientDataJSON);
+    let clientData;
+    try {
+      clientData = JSON.parse(clientDataBuf.toString('utf8'));
+    } catch {
+      return json({ ok: false, error: 'Geçersiz WebAuthn verisi.' }, 400);
+    }
+    if (clientData.type !== 'webauthn.create' || clientData.challenge !== ch.challenge) {
+      return json({ ok: false, error: 'WebAuthn challenge eşleşmedi.' }, 400);
+    }
+    const originHost = (() => {
+      try { return new URL(clientData.origin).hostname; } catch { return ''; }
+    })();
+    if (originHost !== ch.rpId) {
+      return json({ ok: false, error: 'Origin uyuşmazlığı.' }, 400);
+    }
+    const cid = String(body?.credentialId || '').trim();
+    const pubSpki = String(body?.publicKeySpki || '').trim();
+    if (!cid || !pubSpki) {
+      return json({ ok: false, error: 'Tarayıcı genel anahtarı (publicKey) alınamadı.' }, 400);
+    }
+    // Validate SPKI DER P-256 public key
+    try {
+      const keyObj = crypto.createPublicKey({ key: b64urlToBuf(pubSpki), format: 'der', type: 'spki' });
+      if (keyObj.type !== 'public') throw new Error('Not public key');
+    } catch {
+      return json({ ok: false, error: 'Geçersiz donanım anahtarı formatı.' }, 400);
+    }
+
+    const passkeyCert = signBlob({ v: 1, cid, pub: pubSpki, rpId: ch.rpId }, secret);
+    return json({ ok: true, passkeyCert, credentialId: cid });
+  }
+
+  if (method === 'POST' && route === 'auth/passkey/verify') {
+    const secret = getSessionSecret();
+    const body = await request.json().catch(() => ({}));
+    const ch = verifyBlob(body?.challengeToken, secret);
+    if (!ch || ch.exp < Math.floor(Date.now() / 1000)) {
+      return json({ ok: false, error: 'Doğrulama süresi doldu, tekrar deneyin.' }, 400);
+    }
+    const cert = verifyBlob(body?.passkeyCert, secret);
+    if (!cert || cert.rpId !== ch.rpId || cert.cid !== String(body?.credentialId || '').trim()) {
+      return json({ ok: false, error: 'Kayıtlı biyometrik anahtar doğrulanamadı.' }, 401);
+    }
+    const clientDataBuf = b64urlToBuf(body?.clientDataJSON);
+    let clientData;
+    try {
+      clientData = JSON.parse(clientDataBuf.toString('utf8'));
+    } catch {
+      return json({ ok: false, error: 'Geçersiz WebAuthn yanıtı.' }, 400);
+    }
+    if (clientData.type !== 'webauthn.get' || clientData.challenge !== ch.challenge) {
+      return json({ ok: false, error: 'Challenge uyuşmadı.' }, 401);
+    }
+    const originHost = (() => {
+      try { return new URL(clientData.origin).hostname; } catch { return ''; }
+    })();
+    if (originHost !== ch.rpId) {
+      return json({ ok: false, error: 'Origin uyuşmazlığı.' }, 401);
+    }
+
+    const authDataBuf = b64urlToBuf(body?.authenticatorData);
+    const sigBuf = b64urlToBuf(body?.signature);
+    if (authDataBuf.length < 37 || sigBuf.length < 32) {
+      return json({ ok: false, error: 'Eksik imzalama verisi.' }, 400);
+    }
+    const expectedRpHash = crypto.createHash('sha256').update(ch.rpId).digest();
+    if (!crypto.timingSafeEqual(authDataBuf.subarray(0, 32), expectedRpHash)) {
+      return json({ ok: false, error: 'RP ID doğrulaması başarısız.' }, 401);
+    }
+    const flags = authDataBuf[32];
+    if ((flags & 0x01) === 0) {
+      return json({ ok: false, error: 'Kullanıcı doğrulaması onaylanmadı.' }, 401);
+    }
+
+    const clientDataHash = crypto.createHash('sha256').update(clientDataBuf).digest();
+    const signedData = Buffer.concat([authDataBuf, clientDataHash]);
+    let verified = false;
+    try {
+      const pubKey = crypto.createPublicKey({ key: b64urlToBuf(cert.pub), format: 'der', type: 'spki' });
+      verified = crypto.verify('sha256', signedData, pubKey, sigBuf);
+    } catch {
+      verified = false;
+    }
+    if (!verified) {
+      return json({ ok: false, error: 'Biyometrik imza doğrulanamadı.' }, 401);
+    }
+
+    const token = signSession(secret);
+    const health = await checkUpstreamHealth();
+    return json(
+      {
+        ok: true,
+        token,
+        cloud: true,
+        online: health.online,
+        upstreamConfigured: health.configured,
+        hasCloudPlug: hasTuyaConfig(),
+        switchCode
+      },
+      200,
+      { 'Set-Cookie': sessionCookie(token) }
+    );
   }
 
   // 2. All other routes require authenticated session (Bearer token or HttpOnly cookie)

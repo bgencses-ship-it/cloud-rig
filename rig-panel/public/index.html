@@ -215,6 +215,7 @@
     <div class="log-bar span-full">
       <span id="latestLogText" class="log-latest">Sistem hazır.</span>
       <div style="display:flex;gap:6px;flex-shrink:0;">
+        <button id="setupPasskeyBtn" class="btn-top hidden" type="button">Face ID</button>
         <button id="openNotifBtn" class="btn-top" type="button">Bildirim</button>
         <button id="openLogsBtn" class="btn-top" type="button">Günlük</button>
       </div>
@@ -363,6 +364,7 @@
       <p class="muted" style="text-align:center;margin:0;">Devam etmek için PIN girin</p>
       <div id="pinDisplay" class="pin-box tabular"></div>
       <div id="loginError" class="muted" style="color:var(--rose);text-align:center;min-height:18px;"></div>
+      <button id="passkeyLoginBtn" class="btn-emerald hidden" type="button">Face ID / Touch ID ile Giriş</button>
       <div class="numpad" id="numpad">
         <button type="button" data-key="1">1</button>
         <button type="button" data-key="2">2</button>
@@ -417,6 +419,7 @@
         <button id="offlineCopyMacBtn" class="btn-top" type="button">Kopyala</button>
       </div>
       <button id="offlinePlugWakeBtn" class="btn-amber hidden" type="button">Akıllı Priz ile Aç</button>
+      <button id="offlineSetupPasskeyBtn" class="btn-soft hidden" type="button">Face ID / Touch ID Ekle</button>
       <div class="action-grid">
         <button id="offlineRetryBtn" class="btn-cyan" type="button">Tekrar Kontrol Et</button>
         <button id="offlineLogoutBtn" class="btn-soft hidden" type="button">Çıkış</button>
