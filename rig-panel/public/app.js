@@ -138,7 +138,7 @@ function stopLiveTimers() {
   }
 }
 
-function showLoginOverlay(msg = '') {
+function showLoginOverlay(msg = '', { autoPasskey = false } = {}) {
   stopLiveTimers();
   $('loginOverlay').classList.remove('hidden');
   $('offlineOverlay').classList.add('hidden');
@@ -149,6 +149,9 @@ function showLoginOverlay(msg = '') {
   pinBuffer = '';
   renderPinDisplay();
   syncPasskeyButtons();
+  if (autoPasskey && isCloudMode && supportsPasskey() && hasStoredPasskey()) {
+    setTimeout(() => loginWithPasskey({ silent: true }), 180);
+  }
 }
 
 function showOfflineOverlay(customStatus = '') {
@@ -1124,12 +1127,16 @@ async function registerPasskey() {
   }
 }
 
-async function loginWithPasskey() {
+let passkeyBusy = false;
+
+async function loginWithPasskey({ silent = false } = {}) {
+  if (passkeyBusy) return;
   const label = biometricLabel();
   const cert = localStorage.getItem(PASSKEY_CERT_KEY);
   const cid = localStorage.getItem(PASSKEY_CID_KEY);
   if (!cert || !cid) return;
-  $('loginError').textContent = '';
+  passkeyBusy = true;
+  if (!silent) $('loginError').textContent = '';
   try {
     const optRes = await fetch('/api/auth/passkey/options');
     const opts = await optRes.json();
@@ -1176,13 +1183,15 @@ async function loginWithPasskey() {
     await loadInitialState();
     startLiveUpdates();
   } catch (err) {
-    if (err?.name !== 'NotAllowedError') {
+    if (!silent && err?.name !== 'NotAllowedError') {
       $('loginError').textContent = err?.message || `${label} girişi başarısız.`;
     }
+  } finally {
+    passkeyBusy = false;
   }
 }
 
-$('passkeyLoginBtn').addEventListener('click', loginWithPasskey);
+$('passkeyLoginBtn').addEventListener('click', () => loginWithPasskey({ silent: false }));
 $('setupPasskeyBtn').addEventListener('click', registerPasskey);
 $('offlineSetupPasskeyBtn').addEventListener('click', registerPasskey);
 
@@ -1251,7 +1260,7 @@ if ('serviceWorker' in navigator) {
         startLiveUpdates();
       }
     } else {
-      showLoginOverlay();
+      showLoginOverlay('', { autoPasskey: true });
     }
   } catch {
     showOfflineOverlay();
