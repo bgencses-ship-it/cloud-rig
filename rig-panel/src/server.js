@@ -637,6 +637,7 @@ export async function createApp(options = {}) {
     clearInterval(keepAliveTimer);
     stats.flush(true);
     telemetry.stop();
+    platform.close?.();
     unsubscribeTelemetry();
     for (const client of sseClients) {
       client.end();

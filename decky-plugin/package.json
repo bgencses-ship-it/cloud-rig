@@ -1,6 +1,6 @@
 {
   "name": "cloud-rig-decky",
-  "version": "1.6.4",
+  "version": "1.6.5",
   "description": "Cloud Rig kontrol paneli, canli RTX GPU telemetrisi, Wake-on-LAN ve uyku yonetimi icin Decky Loader eklentisi",
   "type": "module",
   "scripts": {

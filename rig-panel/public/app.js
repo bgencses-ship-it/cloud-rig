@@ -507,7 +507,21 @@ function renderState(state) {
   $('sysSub').textContent = `CPU ${cpu.loadPct ?? 0}% • RAM ${ramUsed} GB`;
   $('gpuName').textContent = gpu.name || 'NVIDIA GPU';
 
-  // Live download speed, stream health & free disk space
+  // Live game FPS, download speed, stream health & free disk space
+  const fpsData = snapshot.fps || {};
+  const fpsEl = $('fpsStatText');
+  if (fpsData.active && fpsData.fps) {
+    fpsEl.classList.remove('hidden');
+    fpsEl.textContent = `FPS: ${fpsData.fps} (${fpsData.frameTimeMs}ms • %1: ${fpsData.low1PctFps})`;
+    fpsEl.className = fpsData.fps >= 55 ? 'stat-pill ok' : fpsData.fps >= 35 ? 'stat-pill warn' : 'stat-pill hot';
+  } else if (fpsData.installing) {
+    fpsEl.classList.remove('hidden');
+    fpsEl.textContent = 'FPS: Hazırlanıyor...';
+    fpsEl.className = 'stat-pill';
+  } else {
+    fpsEl.classList.add('hidden');
+  }
+
   const downMBs = Number(snapshot.network?.downMBs ?? 0);
   const upMBs = Number(snapshot.network?.upMBs ?? 0);
   $('netSpeedText').textContent = `Ağ: ↓ ${downMBs.toFixed(1)} MB/s • ↑ ${upMBs.toFixed(1)} MB/s`;

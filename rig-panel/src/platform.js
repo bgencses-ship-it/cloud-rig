@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { createFpsMonitor } from './fps.js';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -266,6 +267,25 @@ function createMockAdapter() {
           activePorts: streamActive ? [47998, 48010] : [],
           clientHint: streamActive ? 'Steam Deck OLED (LAN)' : null
         },
+        fps: streamActive
+          ? {
+              available: true,
+              installing: false,
+              active: true,
+              fps: Math.round(60 + wave * 4),
+              frameTimeMs: Number((1000 / (60 + wave * 4)).toFixed(1)),
+              low1PctFps: Math.round(53 + wave * 3),
+              app: 'Cyberpunk2077'
+            }
+          : {
+              available: true,
+              installing: false,
+              active: false,
+              fps: null,
+              frameTimeMs: null,
+              low1PctFps: null,
+              app: null
+            },
         processes: mockProcesses.map((p) => ({
           ...p,
           protected: isProtectedProcess(p.name, p.pid)
@@ -499,7 +519,8 @@ function createMockAdapter() {
         simulated: true,
         message: `${base} indirilenlere kaydedildi (Simülasyon).`
       };
-    }
+    },
+    close() {}
   };
 }
 
@@ -518,6 +539,7 @@ function createWindowsAdapter() {
   let lastPowerPlanQueryMs = 0;
   let detectedStreamingService = null;
   const nvidiaSmiPath = findNvidiaSmiPath();
+  const fpsMonitor = createFpsMonitor({ isMock: false });
 
   async function runInteractivePs(taskName, psContent, timeoutMs = 8000) {
     const tmpDir = path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'CloudRig');
@@ -815,6 +837,8 @@ function createWindowsAdapter() {
         queryDisks()
       ]);
       const stream = await detectActiveStream(gpu);
+      fpsMonitor.touch(Boolean(stream.activeSession || (gpu.loadPct ?? 0) >= 15));
+      const fps = fpsMonitor.getMetrics();
 
       const totalRamMb = Math.round(os.totalmem() / (1024 * 1024));
       const freeRamMb = Math.round(os.freemem() / (1024 * 1024));
@@ -841,6 +865,7 @@ function createWindowsAdapter() {
         disks,
         services,
         stream,
+        fps,
         processes,
         powerPlan
       };
@@ -1559,6 +1584,9 @@ public class GpuResetInject {
         savedPath: targetPath,
         message: `${path.basename(targetPath)} (${Math.max(1, Math.round(buf.length / 1024))} KB) Downloads klasörüne kaydedildi.`
       };
+    },
+    close() {
+      fpsMonitor.stop();
     }
   };
 }

@@ -20,7 +20,7 @@ from typing import Any
 
 import decky
 
-PLUGIN_VERSION = "1.6.4"
+PLUGIN_VERSION = "1.6.5"
 
 
 def _ssl_context() -> ssl.SSLContext:
@@ -344,6 +344,7 @@ class Plugin:
                     "network": snap.get("network") or {},
                     "disks": snap.get("disks") or [],
                     "stream": snap.get("stream") or {},
+                    "fps": snap.get("fps") or {},
                     "services": snap.get("services") or {},
                     "watchdog": data.get("watchdog") or {},
                     "smartPlug": remote_sp,

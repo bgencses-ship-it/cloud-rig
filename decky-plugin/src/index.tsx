@@ -11,7 +11,7 @@ import { callable, definePlugin, toaster } from "@decky/api";
 import { CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { FaCloud, FaPowerOff, FaRedo, FaShieldAlt, FaSyncAlt, FaTimes } from "react-icons/fa";
 
-const PLUGIN_VERSION = "1.6.4";
+const PLUGIN_VERSION = "1.6.5";
 
 interface RigSettings {
   lanIp: string;
@@ -61,6 +61,15 @@ interface RigStatus {
   }>;
   stream?: {
     activeSession?: boolean;
+  };
+  fps?: {
+    available?: boolean;
+    installing?: boolean;
+    active?: boolean;
+    fps?: number | null;
+    frameTimeMs?: number | null;
+    low1PctFps?: number | null;
+    app?: string | null;
   };
   services?: {
     streaming?: {
@@ -448,6 +457,43 @@ function Content() {
               </div>
             </div>
           </PanelSectionRow>
+          {status.fps?.active && status.fps?.fps ? (
+            <PanelSectionRow>
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 8,
+                  padding: "7px 10px",
+                  background: C.surface,
+                  border: `1px solid ${C.border}`,
+                  borderRadius: 9,
+                  fontVariantNumeric: "tabular-nums",
+                  width: "100%",
+                  boxSizing: "border-box",
+                }}
+              >
+                <span style={{ fontSize: 11, fontWeight: 700, color: C.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                  {`FPS · ${status.fps.app || "Oyun"}`}
+                </span>
+                <span style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                  <span
+                    style={{
+                      fontSize: 13,
+                      fontWeight: 800,
+                      color: status.fps.fps >= 55 ? C.emerald : status.fps.fps >= 35 ? C.amber : C.rose,
+                    }}
+                  >
+                    {`${status.fps.fps} FPS`}
+                  </span>
+                  <span style={{ fontSize: 10, color: C.muted }}>
+                    {`${status.fps.frameTimeMs}ms · %1: ${status.fps.low1PctFps}`}
+                  </span>
+                </span>
+              </div>
+            </PanelSectionRow>
+          ) : null}
           <PanelSectionRow>
             <div
               style={{
