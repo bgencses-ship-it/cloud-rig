@@ -11,7 +11,7 @@ import { callable, definePlugin, toaster } from "@decky/api";
 import { CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { FaCloud, FaPowerOff, FaRedo, FaShieldAlt, FaSyncAlt, FaTimes } from "react-icons/fa";
 
-const PLUGIN_VERSION = "1.5.0";
+const PLUGIN_VERSION = "1.6.0";
 
 interface RigSettings {
   lanIp: string;
@@ -43,6 +43,7 @@ interface RigStatus {
     vramUsedMb?: number;
     vramTotalMb?: number;
     powerW?: number;
+    powerLimitW?: number;
   };
   cpu?: {
     loadPct?: number;
@@ -78,6 +79,8 @@ interface RigStatus {
     idleMinutes?: number;
     autoHealStreaming?: boolean;
     autoHealTailscale?: boolean;
+    autoGameProfile?: boolean;
+    activeAutoProfile?: string | null;
     caffeinate?: {
       active?: boolean;
       indefinite?: boolean;
@@ -110,6 +113,11 @@ const closeGame = callable<[], { ok: boolean; message?: string; error?: string }
 const finishAndSleep = callable<[shutdown?: boolean], { ok: boolean; message?: string; error?: string }>("finish_and_sleep");
 const terminateStream = callable<[], { ok: boolean; message?: string; error?: string }>("terminate_stream");
 const setPowerPlan = callable<[plan: string], { ok: boolean; message?: string; error?: string }>("set_power_plan");
+const setGpuPowerLimit = callable<[watts: number], { ok: boolean; message?: string; error?: string }>("set_gpu_power_limit");
+const setAutoGameProfile = callable<[enabled: boolean], { ok: boolean; error?: string }>("set_auto_game_profile");
+const ramBoost = callable<[], { ok: boolean; message?: string; error?: string }>("ram_boost");
+const cleanDisk = callable<[], { ok: boolean; message?: string; error?: string }>("clean_disk");
+const runPingTest = callable<[], { ok: boolean; message?: string; error?: string }>("run_ping_test");
 const restartService = callable<[serviceKey: string], { ok: boolean; message?: string; error?: string }>("restart_service");
 const setCaffeinate = callable<[mode: string, hours: number], { ok: boolean; error?: string }>("set_caffeinate");
 const setDownloadShutdown = callable<[enabled: boolean], { ok: boolean; error?: string }>("set_download_shutdown");
@@ -319,6 +327,27 @@ function Content() {
   const caffMode = activeCaffKey(status?.watchdog?.caffeinate);
   const idleMins = status?.watchdog?.idleMinutes ?? 30;
   const activePlan = status?.powerPlan || "balanced";
+  const powerLimitW = gpu?.powerLimitW || 0;
+  const matchedPl = powerLimitW > 0 ? (powerLimitW <= 117 ? 100 : powerLimitW <= 150 ? 135 : 165) : 0;
+  const isGamingNow = Boolean(status?.stream?.activeSession || gpuLoad >= 35);
+  const streamHealthLabel = !isGamingNow
+    ? "Hazır"
+    : temp >= 83
+    ? `Sıcak ${temp}°C`
+    : (gpu?.encoderPct ?? 0) >= 88
+    ? `NVENC %${gpu?.encoderPct}`
+    : gpuLoad >= 97
+    ? "GPU Tam Yük"
+    : (cpu?.loadPct ?? 0) >= 92
+    ? "CPU Darboğaz"
+    : "Sağlıklı";
+  const streamHealthColor = !isGamingNow
+    ? C.muted
+    : temp >= 83
+    ? C.rose
+    : (gpu?.encoderPct ?? 0) >= 88 || gpuLoad >= 97 || (cpu?.loadPct ?? 0) >= 92
+    ? C.amber
+    : C.emerald;
   const hasLocalPlug = Boolean(
     (settings.tuyaAccessId && settings.tuyaAccessSecret && settings.tuyaDeviceId) ||
     settings.smartPlugWebhook
@@ -452,6 +481,9 @@ function Content() {
             >
               <span style={{ color: (status.network?.downMBs ?? 0) >= 1.5 ? C.cyan : C.soft }}>
                 {`↓ ${(status.network?.downMBs ?? 0).toFixed(1)} MB/s`}
+              </span>
+              <span style={{ color: streamHealthColor, fontWeight: 600 }}>
+                {streamHealthLabel}
               </span>
               <span style={{ color: C.muted }}>
                 {status.disks && status.disks.length > 0
@@ -609,6 +641,33 @@ function Content() {
                 </Focusable>
               </div>
             </PanelSectionRow>
+
+            <PanelSectionRow>
+              <div style={{ width: "100%" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 5 }}>
+                  <span style={{ fontSize: 11, fontWeight: 600, color: C.muted }}>RTX Güç Limiti</span>
+                  <span style={{ fontSize: 10.5, color: C.soft, fontVariantNumeric: "tabular-nums" }}>
+                    {powerLimitW > 0 ? `${powerLimitW}W` : "--"}
+                  </span>
+                </div>
+                <Focusable flow-children="horizontal" style={segWrapStyle}>
+                  {[
+                    { watts: 100, label: "100W" },
+                    { watts: 135, label: "135W" },
+                    { watts: 165, label: "165W" },
+                  ].map((opt) => (
+                    <DialogButton
+                      key={opt.watts}
+                      disabled={busy}
+                      style={segBtnStyle(matchedPl === opt.watts)}
+                      onClick={() => runAction(() => setGpuPowerLimit(opt.watts), "RTX Güç Limiti", `${opt.label} ayarlandı.`)}
+                    >
+                      {opt.label}
+                    </DialogButton>
+                  ))}
+                </Focusable>
+              </div>
+            </PanelSectionRow>
           </PanelSection>
 
           {/* 3. Otomasyon */}
@@ -708,6 +767,27 @@ function Content() {
 
             <PanelSectionRow>
               <ToggleField
+                label="Oyun Bazlı Otomatik Mod"
+                description={
+                  status.watchdog?.autoGameProfile
+                    ? status.watchdog?.activeAutoProfile === "gaming"
+                      ? "Oyunda: Performans + 165W"
+                      : status.watchdog?.activeAutoProfile === "idle"
+                      ? "Boşta: Dengeli + 100W"
+                      : "Oyunda 165W · Boşta 100W"
+                    : "Kapalı"
+                }
+                checked={Boolean(status.watchdog?.autoGameProfile)}
+                onChange={async (checked) => {
+                  await setAutoGameProfile(checked);
+                  notify("Otomatik Mod", checked ? "Oyun bazlı mod açıldı." : "Kapatıldı.");
+                  await refresh();
+                }}
+              />
+            </PanelSectionRow>
+
+            <PanelSectionRow>
+              <ToggleField
                 label={`${serverLabel} Oto-Kurtarma`}
                 checked={status.watchdog?.autoHealStreaming !== false}
                 onChange={async (checked) => {
@@ -742,6 +822,15 @@ function Content() {
           {/* 4. Çalışan Uygulamalar */}
           {procs.length > 0 && (
             <PanelSection title={`Çalışan Uygulamalar (${procs.length})`}>
+              <PanelSectionRow>
+                <DialogButton
+                  disabled={busy}
+                  style={actionBtnStyle("cyan")}
+                  onClick={() => runAction(() => ramBoost(), "RAM Temizle", "Arka plan uygulamaları temizlendi.")}
+                >
+                  RAM Temizle
+                </DialogButton>
+              </PanelSectionRow>
               {visibleProcs.map((proc) => {
                 const key = `kill-${proc.pid}`;
                 const armed = armedKey === key;
@@ -818,6 +907,24 @@ function Content() {
 
           {/* 5. Akıllı Priz & Servisler */}
           <PanelSection title="Akıllı Priz & Servisler">
+            <PanelSectionRow>
+              <Focusable flow-children="horizontal" style={grid2Style}>
+                <DialogButton
+                  disabled={busy}
+                  style={actionBtnStyle("emerald")}
+                  onClick={() => runAction(() => cleanDisk(), "Disk Temizle", "Geçici dosyalar temizlendi.")}
+                >
+                  Disk Temizle
+                </DialogButton>
+                <DialogButton
+                  disabled={busy}
+                  style={actionBtnStyle("cyan")}
+                  onClick={() => runAction(() => runPingTest(), "Ping Testi", "Ağ testi tamamlandı.")}
+                >
+                  Ping Testi
+                </DialogButton>
+              </Focusable>
+            </PanelSectionRow>
             {hasAnyPlug && (
               <PanelSectionRow>
                 <Focusable flow-children="horizontal" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 5, width: "100%" }}>

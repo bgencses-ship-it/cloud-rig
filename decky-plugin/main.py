@@ -20,7 +20,7 @@ from typing import Any
 
 import decky
 
-PLUGIN_VERSION = "1.5.0"
+PLUGIN_VERSION = "1.6.0"
 
 
 def _ssl_context() -> ssl.SSLContext:
@@ -277,16 +277,17 @@ class Plugin:
         path: str,
         method: str = "GET",
         body: dict[str, Any] | None = None,
+        timeout: float = 2.5,
     ) -> tuple[str, dict[str, Any]]:
         base_url, source = self._resolve_active_endpoint_sync()
         if not base_url:
             raise RuntimeError("Rig cevrimdisi (LAN ve Tailscale ulasilamadi).")
 
         token = self.tokens.get(base_url) or self._login_sync(base_url)
-        status, data = self._http_json(f"{base_url}{path}", method=method, body=body, token=token, timeout=2.5)
+        status, data = self._http_json(f"{base_url}{path}", method=method, body=body, token=token, timeout=timeout)
         if status == 401:
             token = self._login_sync(base_url)
-            status, data = self._http_json(f"{base_url}{path}", method=method, body=body, token=token, timeout=2.5)
+            status, data = self._http_json(f"{base_url}{path}", method=method, body=body, token=token, timeout=timeout)
 
         if status >= 400:
             raise RuntimeError(data.get("error") or f"HTTP {status}")
@@ -576,6 +577,60 @@ class Plugin:
     async def set_power_plan(self, plan: str) -> dict[str, Any]:
         def _run() -> dict[str, Any]:
             _, data = self._authed_request_sync("/api/power/plan", method="POST", body={"plan": plan})
+            return data
+
+        try:
+            return await asyncio.to_thread(_run)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    async def set_gpu_power_limit(self, watts: int) -> dict[str, Any]:
+        def _run() -> dict[str, Any]:
+            _, data = self._authed_request_sync("/api/gpu/power-limit", method="POST", body={"watts": int(watts)})
+            return data
+
+        try:
+            return await asyncio.to_thread(_run)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    async def set_auto_game_profile(self, enabled: bool) -> dict[str, Any]:
+        def _run() -> dict[str, Any]:
+            _, data = self._authed_request_sync(
+                "/api/watchdog/auto-profile",
+                method="POST",
+                body={"enabled": bool(enabled)},
+            )
+            return data
+
+        try:
+            return await asyncio.to_thread(_run)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    async def ram_boost(self) -> dict[str, Any]:
+        def _run() -> dict[str, Any]:
+            _, data = self._authed_request_sync("/api/system/ram-boost", method="POST", body={}, timeout=10.0)
+            return data
+
+        try:
+            return await asyncio.to_thread(_run)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    async def clean_disk(self) -> dict[str, Any]:
+        def _run() -> dict[str, Any]:
+            _, data = self._authed_request_sync("/api/system/disk-clean", method="POST", body={}, timeout=25.0)
+            return data
+
+        try:
+            return await asyncio.to_thread(_run)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    async def run_ping_test(self) -> dict[str, Any]:
+        def _run() -> dict[str, Any]:
+            _, data = self._authed_request_sync("/api/network/ping-test", method="POST", body={}, timeout=12.0)
             return data
 
         try:

@@ -329,6 +329,21 @@ button:disabled {
   font-weight: 600;
 }
 
+.stat-pill.ok {
+  color: var(--emerald);
+  font-weight: 600;
+}
+
+.stat-pill.warn {
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.stat-pill.hot {
+  color: var(--rose);
+  font-weight: 600;
+}
+
 .screen-frame {
   position: relative;
   width: 100%;
@@ -442,6 +457,19 @@ button:disabled {
 }
 
 .key-grid button {
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 6px;
+  font-size: 0.8rem;
+}
+
+.key-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.key-grid-3 button {
   min-width: 0;
   min-height: 38px;
   padding: 0 6px;

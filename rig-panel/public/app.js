@@ -507,11 +507,36 @@ function renderState(state) {
   $('sysSub').textContent = `CPU ${cpu.loadPct ?? 0}% • RAM ${ramUsed} GB`;
   $('gpuName').textContent = gpu.name || 'NVIDIA GPU';
 
-  // Live download speed & free disk space
+  // Live download speed, stream health & free disk space
   const downMBs = Number(snapshot.network?.downMBs ?? 0);
   const upMBs = Number(snapshot.network?.upMBs ?? 0);
   $('netSpeedText').textContent = `Ağ: ↓ ${downMBs.toFixed(1)} MB/s • ↑ ${upMBs.toFixed(1)} MB/s`;
   $('netSpeedText').classList.toggle('active', downMBs >= 1.5);
+
+  const healthEl = $('streamHealthText');
+  const isGamingNow = Boolean(snapshot.stream?.activeSession || (gpu.loadPct ?? 0) >= 35);
+  if (isGamingNow) {
+    if (tempVal >= 83) {
+      healthEl.textContent = `Sıcaklık Yüksek (${tempVal}°C)`;
+      healthEl.className = 'stat-pill hot';
+    } else if ((gpu.encoderPct ?? 0) >= 88) {
+      healthEl.textContent = `NVENC Yoğun (%${gpu.encoderPct})`;
+      healthEl.className = 'stat-pill warn';
+    } else if ((gpu.loadPct ?? 0) >= 97) {
+      healthEl.textContent = `GPU Tam Yük (%${gpu.loadPct})`;
+      healthEl.className = 'stat-pill warn';
+    } else if ((cpu.loadPct ?? 0) >= 92) {
+      healthEl.textContent = `CPU Darboğaz (%${cpu.loadPct})`;
+      healthEl.className = 'stat-pill warn';
+    } else {
+      healthEl.textContent = 'Yayın Sağlıklı';
+      healthEl.className = 'stat-pill ok';
+    }
+  } else {
+    healthEl.textContent = 'Sistem Hazır';
+    healthEl.className = 'stat-pill';
+  }
+
   const disks = snapshot.disks || [];
   $('disksText').textContent = disks.length
     ? `Disk: ${disks.map((d) => `${d.drive} ${d.freeGb} GB boş`).join(' • ')}`
@@ -1115,6 +1140,41 @@ $('uploadFileBtn').addEventListener('click', () => {
     statusEl.textContent = 'Dosya okunamadı.';
   };
   reader.readAsDataURL(file);
+});
+
+$('diskCleanBtn').addEventListener('click', async () => {
+  const btn = $('diskCleanBtn');
+  const diag = $('toolDiagText');
+  btn.disabled = true;
+  diag.textContent = 'Geçici dosyalar temizleniyor...';
+  try {
+    const res = await apiPost('/api/system/disk-clean');
+    diag.textContent = res.message;
+    showToast(res.message);
+    await loadInitialState();
+  } catch (err) {
+    diag.textContent = err.message;
+    showToast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('pingTestBtn').addEventListener('click', async () => {
+  const btn = $('pingTestBtn');
+  const diag = $('toolDiagText');
+  btn.disabled = true;
+  diag.textContent = 'Ping ve jitter ölçülüyor...';
+  try {
+    const res = await apiPost('/api/network/ping-test');
+    diag.textContent = res.message;
+    showToast(res.message);
+  } catch (err) {
+    diag.textContent = err.message;
+    showToast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 $('recoverExplorerBtn').addEventListener('click', () => {

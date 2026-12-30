@@ -31,6 +31,10 @@ export function createWatchdog({
   let activeAutoProfile = null;
   let gamingHoldSec = 0;
   let idleHoldSec = 0;
+  let sessionGamingSec = 0;
+  let sessionPeakTempC = 0;
+  let sessionWh = 0;
+  let sessionIdleSec = 0;
   const logs = [];
 
   function addLog(level, message, ts = Date.now()) {
@@ -201,6 +205,54 @@ export function createWatchdog({
     const gpuTemp = Number(snapshot?.gpu?.tempC ?? 0);
     if (gpuTemp >= tempThreshold && onNotify) {
       onNotify('gpu_temp', 'GPU Sıcaklık Uyarısı', `${snapshot?.gpu?.name || 'GPU'} ${gpuTemp}°C seviyesine ulaştı!`, 10 * 60 * 1000, 'high').catch(() => {});
+    }
+
+    // Low disk space alert (< 30 GB)
+    if (onNotify) {
+      for (const d of (snapshot?.disks || [])) {
+        if (d && d.drive && Number(d.freeGb) > 0 && Number(d.freeGb) < 30) {
+          onNotify(
+            `low_disk_${d.drive}`,
+            'Düşük Disk Alanı',
+            `${d.drive} sürücüsünde yalnızca ${d.freeGb} GB boş yer kaldı.`,
+            6 * 3600 * 1000,
+            'high'
+          ).catch(() => {});
+        }
+      }
+    }
+
+    // Gaming session end summary notification
+    const isGamingSession = Boolean(
+      snapshot?.stream?.activeSession ||
+      (snapshot?.gpu?.encoderPct ?? 0) >= 5 ||
+      (snapshot?.gpu?.loadPct ?? 0) >= 35
+    );
+    if (isGamingSession) {
+      sessionGamingSec += deltaSec;
+      sessionIdleSec = 0;
+      if (gpuTemp > sessionPeakTempC) sessionPeakTempC = gpuTemp;
+      const w = Math.max(0, Number(snapshot?.gpu?.powerW || 0)) + 65;
+      sessionWh += (w * deltaSec) / 3600;
+    } else if (sessionGamingSec > 0) {
+      sessionIdleSec += deltaSec;
+      if (sessionIdleSec >= 60) {
+        if (sessionGamingSec >= 300) {
+          const h = Math.floor(sessionGamingSec / 3600);
+          const m = Math.floor((sessionGamingSec % 3600) / 60);
+          const kwh = (sessionWh / 1000).toFixed(2);
+          const tl = ((sessionWh / 1000) * 3.2).toFixed(1);
+          const summaryMsg = `Oturum bitti: ${h}s ${m}dk • Peak ${sessionPeakTempC}°C • ~${kwh} kWh (${tl} TL)`;
+          addLog('info', summaryMsg, nowMs);
+          if (onNotify) {
+            onNotify('session_summary', 'Oyun Oturumu Bitti', summaryMsg, 60000).catch(() => {});
+          }
+        }
+        sessionGamingSec = 0;
+        sessionPeakTempC = 0;
+        sessionWh = 0;
+        sessionIdleSec = 0;
+      }
     }
 
     // Auto-heal streaming service if installed and down for 2 consecutive ticks

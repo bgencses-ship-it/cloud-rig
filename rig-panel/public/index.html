@@ -57,6 +57,7 @@
       </div>
       <div class="stat-strip tabular">
         <span id="netSpeedText" class="stat-pill">Ağ: ↓ 0.0 MB/s</span>
+        <span id="streamHealthText" class="stat-pill">Sistem Hazır</span>
         <span id="disksText" class="stat-pill">Disk: --</span>
       </div>
       <div class="chart-box">
@@ -274,6 +275,11 @@
         <button class="btn-soft" data-send-key="space" type="button">Space</button>
         <button class="btn-rose" data-send-key="alt_f4" type="button">Alt+F4</button>
       </div>
+      <div class="key-grid-3">
+        <button class="btn-soft" data-send-key="alt_tab" type="button">Alt+Tab</button>
+        <button class="btn-soft" data-send-key="win_d" type="button">Win+D</button>
+        <button class="btn-soft" data-send-key="f5" type="button">F5</button>
+      </div>
       <div class="type-row">
         <input id="screenTypeInput" class="field" type="text" placeholder="PC'ye metin yaz (Türkçe destekli)...">
         <button id="screenTypeSendBtn" class="btn-cyan" type="button">Yaz</button>
@@ -323,6 +329,17 @@
           <button id="uploadFileBtn" class="btn-emerald" type="button">Yükle</button>
         </div>
         <span id="uploadStatusText" class="muted" style="font-size:0.74rem;"></span>
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="seg-block">
+        <span class="seg-label">Bakım &amp; Ağ Testi</span>
+        <div class="action-grid">
+          <button id="diskCleanBtn" class="btn-emerald" type="button">Disk Temizle</button>
+          <button id="pingTestBtn" class="btn-cyan" type="button">Ping Testi</button>
+        </div>
+        <span id="toolDiagText" class="muted tabular" style="font-size:0.76rem;"></span>
       </div>
 
       <div class="divider"></div>

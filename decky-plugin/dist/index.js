@@ -93,7 +93,7 @@ function FaTimes (props) {
   return GenIcon({"attr":{"viewBox":"0 0 640 512"},"child":[{"tag":"path","attr":{"d":"M537.6 226.6c4.1-10.7 6.4-22.4 6.4-34.6 0-53-43-96-96-96-19.7 0-38.1 6-53.3 16.2C367 64.2 315.3 32 256 32c-88.4 0-160 71.6-160 160 0 2.7.1 5.4.2 8.1C40.2 219.8 0 273.2 0 336c0 79.5 64.5 144 144 144h368c70.7 0 128-57.3 128-128 0-61.9-44-113.6-102.4-125.4z"},"child":[]}]})(props);
 }
 
-const PLUGIN_VERSION = "1.5.0";
+const PLUGIN_VERSION = "1.6.0";
 const getSettings = callable("get_settings");
 const saveSettings = callable("save_settings");
 const getStatus = callable("get_status");
@@ -103,6 +103,11 @@ const closeGame = callable("close_game");
 const finishAndSleep = callable("finish_and_sleep");
 const terminateStream = callable("terminate_stream");
 const setPowerPlan = callable("set_power_plan");
+const setGpuPowerLimit = callable("set_gpu_power_limit");
+const setAutoGameProfile = callable("set_auto_game_profile");
+const ramBoost = callable("ram_boost");
+const cleanDisk = callable("clean_disk");
+const runPingTest = callable("run_ping_test");
 const restartService = callable("restart_service");
 const setCaffeinate = callable("set_caffeinate");
 const setDownloadShutdown = callable("set_download_shutdown");
@@ -295,6 +300,27 @@ function Content() {
     const caffMode = activeCaffKey(status?.watchdog?.caffeinate);
     const idleMins = status?.watchdog?.idleMinutes ?? 30;
     const activePlan = status?.powerPlan || "balanced";
+    const powerLimitW = gpu?.powerLimitW || 0;
+    const matchedPl = powerLimitW > 0 ? (powerLimitW <= 117 ? 100 : powerLimitW <= 150 ? 135 : 165) : 0;
+    const isGamingNow = Boolean(status?.stream?.activeSession || gpuLoad >= 35);
+    const streamHealthLabel = !isGamingNow
+        ? "Hazır"
+        : temp >= 83
+            ? `Sıcak ${temp}°C`
+            : (gpu?.encoderPct ?? 0) >= 88
+                ? `NVENC %${gpu?.encoderPct}`
+                : gpuLoad >= 97
+                    ? "GPU Tam Yük"
+                    : (cpu?.loadPct ?? 0) >= 92
+                        ? "CPU Darboğaz"
+                        : "Sağlıklı";
+    const streamHealthColor = !isGamingNow
+        ? C.muted
+        : temp >= 83
+            ? C.rose
+            : (gpu?.encoderPct ?? 0) >= 88 || gpuLoad >= 97 || (cpu?.loadPct ?? 0) >= 92
+                ? C.amber
+                : C.emerald;
     const hasLocalPlug = Boolean((settings.tuyaAccessId && settings.tuyaAccessSecret && settings.tuyaDeviceId) ||
         settings.smartPlugWebhook);
     const hasAnyPlug = hasLocalPlug || Boolean(status?.smartPlug?.enabled);
@@ -348,13 +374,17 @@ function Content() {
                                         fontVariantNumeric: "tabular-nums",
                                         width: "100%",
                                         boxSizing: "border-box",
-                                    }, children: [SP_JSX.jsx("span", { style: { color: (status.network?.downMBs ?? 0) >= 1.5 ? C.cyan : C.soft }, children: `↓ ${(status.network?.downMBs ?? 0).toFixed(1)} MB/s` }), SP_JSX.jsx("span", { style: { color: C.muted }, children: status.disks && status.disks.length > 0
+                                    }, children: [SP_JSX.jsx("span", { style: { color: (status.network?.downMBs ?? 0) >= 1.5 ? C.cyan : C.soft }, children: `↓ ${(status.network?.downMBs ?? 0).toFixed(1)} MB/s` }), SP_JSX.jsx("span", { style: { color: streamHealthColor, fontWeight: 600 }, children: streamHealthLabel }), SP_JSX.jsx("span", { style: { color: C.muted }, children: status.disks && status.disks.length > 0
                                                 ? status.disks.slice(0, 2).map((d) => `${d.drive} ${d.freeGb}GB`).join(" · ")
                                                 : "Disk --" })] }) })] })) : (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", disabled: busy, onClick: () => runAction(() => wakePc(), "PC Açılıyor", "Uyandırma komutu gönderildi."), children: SP_JSX.jsxs("div", { style: { display: "flex", alignItems: "center", gap: 8, justifyContent: "center" }, children: [SP_JSX.jsx(FaPowerOff, {}), SP_JSX.jsx("span", { children: hasLocalPlug ? "PC'yi Aç (Priz + WoL)" : "PC'yi Uyandır (Wake-on-LAN)" })] }) }) }), hasLocalPlug && (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "horizontal", style: { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 5, width: "100%" }, children: [SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: actionBtnStyle("emerald"), onClick: () => runAction(() => smartPlugAction("on"), "Akıllı Priz", "Priz açıldı."), children: "Prizi A\u00E7" }), SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: actionBtnStyle("amber", armedKey === "off-plug-cycle"), onClick: () => runDoubleTap("off-plug-cycle", () => smartPlugAction("cycle"), "10sn sıfırlama tamamlandı."), children: armedKey === "off-plug-cycle" ? "Onayla?" : "10sn Sıfırla" }), SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: actionBtnStyle("rose", armedKey === "off-plug-off"), onClick: () => runDoubleTap("off-plug-off", () => smartPlugAction("off"), "Priz kapatıldı."), children: armedKey === "off-plug-off" ? "Onayla?" : "Kapat" })] }) }))] }))] }), status?.online && (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsxs(DFL.PanelSection, { title: "G\u00FC\u00E7 & Oyun Kontrol\u00FC", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "horizontal", style: grid2Style, children: [SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: actionBtnStyle("amber", armedKey === "close-game"), onClick: () => runDoubleTap("close-game", () => closeGame(), "Aktif oyun kapatıldı."), children: armedKey === "close-game" ? "Onayla?" : "Oyunu Kapat" }), SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: actionBtnStyle("soft", armedKey === "term-stream"), onClick: () => runDoubleTap("term-stream", () => terminateStream(), "Yayın sonlandırıldı."), children: armedKey === "term-stream" ? "Onayla?" : "Yayını Kes" })] }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "horizontal", style: grid2Style, children: [SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: actionBtnStyle("amber", armedKey === "finish-sleep"), onClick: () => runDoubleTap("finish-sleep", () => finishAndSleep(false), "Oyunlar kapatıldı, uyutuluyor."), children: armedKey === "finish-sleep" ? "Onayla: Uyut" : "Kapat - Uyut" }), SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: actionBtnStyle("rose", armedKey === "finish-shutdown"), onClick: () => runDoubleTap("finish-shutdown", () => finishAndSleep(true), "Oyunlar kapatıldı, PC kapatılıyor."), children: armedKey === "finish-shutdown" ? "Onayla: Kapat" : "Kapat - PC Kapat" })] }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "horizontal", style: grid2Style, children: [SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: actionBtnStyle("soft", armedKey === "sleep"), onClick: () => runDoubleTap("sleep", () => powerAction("sleep"), "Uyku moduna geçiliyor."), children: armedKey === "sleep" ? "Onayla?" : "Uyku Modu" }), SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: actionBtnStyle("soft"), onClick: () => runAction(() => powerAction("lock"), "Oturum", "Kilitlendi."), children: "Oturumu Kilitle" })] }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "horizontal", style: grid2Style, children: [SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: actionBtnStyle("amber", armedKey === "reboot"), onClick: () => runDoubleTap("reboot", () => powerAction("reboot"), "Yeniden başlatılıyor."), children: armedKey === "reboot" ? "Onayla?" : "Yeniden Başlat" }), SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: actionBtnStyle("rose", armedKey === "shutdown"), onClick: () => runDoubleTap("shutdown", () => powerAction("shutdown"), "Bilgisayar kapatılıyor."), children: armedKey === "shutdown" ? "Onayla?" : "PC'yi Kapat" })] }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { width: "100%" }, children: [SP_JSX.jsx("div", { style: { fontSize: 11, fontWeight: 600, color: C.muted, marginBottom: 5 }, children: "Windows G\u00FC\u00E7 Plan\u0131" }), SP_JSX.jsx(DFL.Focusable, { "flow-children": "horizontal", style: segWrapStyle, children: [
                                                 { key: "balanced", label: "Dengeli" },
                                                 { key: "performance", label: "Performans" },
                                                 { key: "powersaver", label: "Tasarruf" },
-                                            ].map((item) => (SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: segBtnStyle(activePlan === item.key), onClick: () => runAction(() => setPowerPlan(item.key), "Güç Planı", `${item.label} seçildi.`), children: item.label }, item.key))) })] }) })] }), SP_JSX.jsxs(DFL.PanelSection, { title: "Otomasyon", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Bo\u015Fta Otomatik Uyku", description: status.watchdog?.enabled ? `${idleMins} dk boşta kalınca uyut` : "Kapalı", checked: Boolean(status.watchdog?.enabled), onChange: async (checked) => {
+                                            ].map((item) => (SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: segBtnStyle(activePlan === item.key), onClick: () => runAction(() => setPowerPlan(item.key), "Güç Planı", `${item.label} seçildi.`), children: item.label }, item.key))) })] }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { width: "100%" }, children: [SP_JSX.jsxs("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 5 }, children: [SP_JSX.jsx("span", { style: { fontSize: 11, fontWeight: 600, color: C.muted }, children: "RTX G\u00FC\u00E7 Limiti" }), SP_JSX.jsx("span", { style: { fontSize: 10.5, color: C.soft, fontVariantNumeric: "tabular-nums" }, children: powerLimitW > 0 ? `${powerLimitW}W` : "--" })] }), SP_JSX.jsx(DFL.Focusable, { "flow-children": "horizontal", style: segWrapStyle, children: [
+                                                { watts: 100, label: "100W" },
+                                                { watts: 135, label: "135W" },
+                                                { watts: 165, label: "165W" },
+                                            ].map((opt) => (SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: segBtnStyle(matchedPl === opt.watts), onClick: () => runAction(() => setGpuPowerLimit(opt.watts), "RTX Güç Limiti", `${opt.label} ayarlandı.`), children: opt.label }, opt.watts))) })] }) })] }), SP_JSX.jsxs(DFL.PanelSection, { title: "Otomasyon", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Bo\u015Fta Otomatik Uyku", description: status.watchdog?.enabled ? `${idleMins} dk boşta kalınca uyut` : "Kapalı", checked: Boolean(status.watchdog?.enabled), onChange: async (checked) => {
                                         await setWatchdog(checked, idleMins, status.watchdog?.autoHealStreaming ?? true, status.watchdog?.autoHealTailscale ?? true);
                                         await refresh();
                                     } }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.Focusable, { "flow-children": "horizontal", style: segWrapStyle, children: [15, 30, 60, 120].map((mins) => (SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: segBtnStyle(idleMins === mins), onClick: async () => {
@@ -379,13 +409,23 @@ function Content() {
                                         await setDownloadShutdown(checked);
                                         notify("İndirme Takibi", checked ? "Bitince PC + Priz kapanacak." : "İptal edildi.");
                                         await refresh();
+                                    } }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Oyun Bazl\u0131 Otomatik Mod", description: status.watchdog?.autoGameProfile
+                                        ? status.watchdog?.activeAutoProfile === "gaming"
+                                            ? "Oyunda: Performans + 165W"
+                                            : status.watchdog?.activeAutoProfile === "idle"
+                                                ? "Boşta: Dengeli + 100W"
+                                                : "Oyunda 165W · Boşta 100W"
+                                        : "Kapalı", checked: Boolean(status.watchdog?.autoGameProfile), onChange: async (checked) => {
+                                        await setAutoGameProfile(checked);
+                                        notify("Otomatik Mod", checked ? "Oyun bazlı mod açıldı." : "Kapatıldı.");
+                                        await refresh();
                                     } }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: `${serverLabel} Oto-Kurtarma`, checked: status.watchdog?.autoHealStreaming !== false, onChange: async (checked) => {
                                         await setWatchdog(Boolean(status.watchdog?.enabled), idleMins, checked, status.watchdog?.autoHealTailscale ?? true);
                                         await refresh();
                                     } }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Tailscale Oto-Kurtarma", checked: status.watchdog?.autoHealTailscale !== false, onChange: async (checked) => {
                                         await setWatchdog(Boolean(status.watchdog?.enabled), idleMins, status.watchdog?.autoHealStreaming ?? true, checked);
                                         await refresh();
-                                    } }) })] }), procs.length > 0 && (SP_JSX.jsxs(DFL.PanelSection, { title: `Çalışan Uygulamalar (${procs.length})`, children: [visibleProcs.map((proc) => {
+                                    } }) })] }), procs.length > 0 && (SP_JSX.jsxs(DFL.PanelSection, { title: `Çalışan Uygulamalar (${procs.length})`, children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: actionBtnStyle("cyan"), onClick: () => runAction(() => ramBoost(), "RAM Temizle", "Arka plan uygulamaları temizlendi."), children: "RAM Temizle" }) }), visibleProcs.map((proc) => {
                                 const key = `kill-${proc.pid}`;
                                 const armed = armedKey === key;
                                 return (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "horizontal", style: {
@@ -422,7 +462,7 @@ function Content() {
                                                     color: armed ? "#fff" : C.rose,
                                                     flexShrink: 0,
                                                 }, onClick: () => runDoubleTap(key, () => killProcess(proc.pid), `${proc.name} kapatıldı.`), children: armed ? "Onayla" : SP_JSX.jsx(FaTimes, { size: 11 }) })] }) }, proc.pid));
-                            }), procs.length > 5 && (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => setShowAllApps((prev) => !prev), children: showAllApps ? "Daha Az Göster" : `Tümünü Gör (${procs.length})` }) }))] })), SP_JSX.jsxs(DFL.PanelSection, { title: "Ak\u0131ll\u0131 Priz & Servisler", children: [hasAnyPlug && (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "horizontal", style: { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 5, width: "100%" }, children: [SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: actionBtnStyle("emerald"), onClick: () => runAction(() => smartPlugAction("on"), "Akıllı Priz", "Priz açıldı."), children: "A\u00E7" }), SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: actionBtnStyle("amber", armedKey === "plug-cycle"), onClick: () => runDoubleTap("plug-cycle", () => smartPlugAction("cycle"), "10sn sıfırlama başlatıldı."), children: armedKey === "plug-cycle" ? "Onayla?" : "10sn" }), SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: actionBtnStyle("rose", armedKey === "plug-off"), onClick: () => runDoubleTap("plug-off", () => smartPlugAction("off"), "Priz kapatıldı."), children: armedKey === "plug-off" ? "Onayla?" : "Kapat" })] }) })), [
+                            }), procs.length > 5 && (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => setShowAllApps((prev) => !prev), children: showAllApps ? "Daha Az Göster" : `Tümünü Gör (${procs.length})` }) }))] })), SP_JSX.jsxs(DFL.PanelSection, { title: "Ak\u0131ll\u0131 Priz & Servisler", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "horizontal", style: grid2Style, children: [SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: actionBtnStyle("emerald"), onClick: () => runAction(() => cleanDisk(), "Disk Temizle", "Geçici dosyalar temizlendi."), children: "Disk Temizle" }), SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: actionBtnStyle("cyan"), onClick: () => runAction(() => runPingTest(), "Ping Testi", "Ağ testi tamamlandı."), children: "Ping Testi" })] }) }), hasAnyPlug && (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.Focusable, { "flow-children": "horizontal", style: { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 5, width: "100%" }, children: [SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: actionBtnStyle("emerald"), onClick: () => runAction(() => smartPlugAction("on"), "Akıllı Priz", "Priz açıldı."), children: "A\u00E7" }), SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: actionBtnStyle("amber", armedKey === "plug-cycle"), onClick: () => runDoubleTap("plug-cycle", () => smartPlugAction("cycle"), "10sn sıfırlama başlatıldı."), children: armedKey === "plug-cycle" ? "Onayla?" : "10sn" }), SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: actionBtnStyle("rose", armedKey === "plug-off"), onClick: () => runDoubleTap("plug-off", () => smartPlugAction("off"), "Priz kapatıldı."), children: armedKey === "plug-off" ? "Onayla?" : "Kapat" })] }) })), [
                                 { key: "streaming", label: serverLabel, running: status.services?.streaming?.running },
                                 { key: "tailscale", label: "Tailscale", running: status.services?.tailscale?.running },
                                 { key: "audio", label: "Ses Servisi", running: status.services?.audio?.running },

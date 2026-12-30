@@ -360,9 +360,24 @@ function createMockAdapter() {
       return { contentType: 'image/svg+xml', buffer: Buffer.from(svg, 'utf8') };
     },
     async sendKey(key) {
-      const allowed = new Set(['enter', 'esc', 'space', 'alt_f4']);
+      const allowed = new Set(['enter', 'esc', 'space', 'alt_f4', 'alt_tab', 'win_d', 'f5']);
       if (!allowed.has(key)) throw new Error(`Geçersiz tuş: ${key}`);
       return { ok: true, key, simulated: true, message: `${key.toUpperCase()} tuşu gönderildi (Simülasyon).` };
+    },
+    async cleanDisk() {
+      return { ok: true, freedMb: 482, simulated: true, message: 'Disk temizlendi: ~482 MB alan açıldı (Simülasyon).' };
+    },
+    async runNetTest() {
+      return {
+        ok: true,
+        target: '1.1.1.1',
+        avgMs: 9,
+        jitterMs: 1,
+        lossPct: 0,
+        status: 'good',
+        simulated: true,
+        message: 'Ağ Temiz: 9 ms · Jitter 1 ms · Kayıp %0 (Simülasyon)'
+      };
     },
     async setGpuPowerLimit(watts) {
       const w = Math.round(Number(watts));
@@ -1114,18 +1129,18 @@ try {
     },
     async sendKey(key) {
       const keyDefs = {
-        enter: { vk: 0x0D, alt: false },
-        esc: { vk: 0x1B, alt: false },
-        space: { vk: 0x20, alt: false },
-        alt_f4: { vk: 0x73, alt: true }
+        enter: { vk: 0x0D, mod: 0 },
+        esc: { vk: 0x1B, mod: 0 },
+        space: { vk: 0x20, mod: 0 },
+        alt_f4: { vk: 0x73, mod: 0x12 },
+        alt_tab: { vk: 0x09, mod: 0x12 },
+        win_d: { vk: 0x44, mod: 0x5B },
+        f5: { vk: 0x74, mod: 0 }
       };
       const def = keyDefs[key];
       if (!def) {
         throw new Error(`İzin verilmeyen tuş: ${key}`);
       }
-      const tmpDir = path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'CloudRig');
-      fs.mkdirSync(tmpDir, { recursive: true });
-      const scriptPath = path.join(tmpDir, 'sendkey.ps1');
       const keyPs = `
 Add-Type -TypeDefinition @"
 using System;
@@ -1135,35 +1150,90 @@ public class KeyInject {
   [DllImport("user32.dll")] static extern uint MapVirtualKey(uint uCode, uint uMapType);
   [DllImport("user32.dll")] static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
   const uint KEYEVENTF_KEYUP = 0x0002;
-  public static void Tap(byte vk, bool withAlt) {
-    byte altScan = (byte)MapVirtualKey(0x12, 0);
+  public static void Tap(byte vk, byte modVk) {
+    byte modScan = modVk != 0 ? (byte)MapVirtualKey(modVk, 0) : (byte)0;
     byte scan = (byte)MapVirtualKey(vk, 0);
-    if (withAlt) { keybd_event(0x12, altScan, 0, UIntPtr.Zero); Thread.Sleep(40); }
+    if (modVk != 0) { keybd_event(modVk, modScan, 0, UIntPtr.Zero); Thread.Sleep(40); }
     keybd_event(vk, scan, 0, UIntPtr.Zero);
     Thread.Sleep(60);
     keybd_event(vk, scan, KEYEVENTF_KEYUP, UIntPtr.Zero);
-    if (withAlt) { Thread.Sleep(40); keybd_event(0x12, altScan, KEYEVENTF_KEYUP, UIntPtr.Zero); }
+    if (modVk != 0) { Thread.Sleep(40); keybd_event(modVk, modScan, KEYEVENTF_KEYUP, UIntPtr.Zero); }
   }
 }
 "@
-[KeyInject]::Tap(${def.vk}, $${def.alt ? 'true' : 'false'})
+[KeyInject]::Tap(${def.vk}, ${def.mod})
 `;
-      fs.writeFileSync(scriptPath, keyPs, 'utf8');
-      const runnerPs = `
-        $ErrorActionPreference = 'Stop'
-        $vbsPath = '${path.join(tmpDir, 'sendkey.vbs').replace(/'/g, "''")}'
-        $vbs = 'CreateObject("WScript.Shell").Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -File ""${scriptPath.replace(/'/g, "''")}""", 0, False'
-        [System.IO.File]::WriteAllText($vbsPath, $vbs)
-        $taskName = 'CloudRigKeySend'
-        $arg = '//B //Nologo "' + $vbsPath + '"'
-        $act = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument $arg
-        $prin = New-ScheduledTaskPrincipal -GroupId 'BUILTIN\\Users' -RunLevel Highest
-        $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-        Register-ScheduledTask -TaskName $taskName -Action $act -Principal $prin -Settings $set -Force | Out-Null
-        Start-ScheduledTask -TaskName $taskName
-      `;
-      await execFileAsync('powershell.exe', ['-NoProfile', '-Command', runnerPs], { timeout: 6000 });
+      await runInteractivePs('CloudRigKeySend', keyPs, 6000);
       return { ok: true, key, message: `${key.toUpperCase()} tuşu gönderildi.` };
+    },
+    async cleanDisk() {
+      const psScript = `
+        $ErrorActionPreference = 'SilentlyContinue'
+        $before = [double](Get-PSDrive C).Free
+        $paths = @(
+          'C:\\Windows\\Temp\\*',
+          'C:\\Users\\*\\AppData\\Local\\Temp\\*',
+          'C:\\Users\\*\\AppData\\Local\\D3DSCache\\*',
+          'C:\\Users\\*\\AppData\\Local\\NVIDIA\\DXCache\\*'
+        )
+        foreach ($p in $paths) {
+          Remove-Item -Path $p -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        Clear-RecycleBin -Force -ErrorAction SilentlyContinue
+        $after = [double](Get-PSDrive C).Free
+        $freed = [math]::Max(0, [math]::Round(($after - $before) / 1048576))
+        [PSCustomObject]@{ freedMb = [int]$freed } | ConvertTo-Json -Compress
+      `;
+      const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-Command', psScript], { timeout: 25000 });
+      let freedMb = 0;
+      try {
+        const parsed = JSON.parse(stdout.trim() || '{}');
+        freedMb = Math.max(0, Number(parsed.freedMb) || 0);
+      } catch {
+        freedMb = 0;
+      }
+      lastDiskQueryMs = 0;
+      return {
+        ok: true,
+        freedMb,
+        message: freedMb > 0
+          ? `Disk temizlendi: ~${freedMb} MB alan açıldı.`
+          : 'Temizlenecek geçici dosya bulunamadı.'
+      };
+    },
+    async runNetTest() {
+      const psScript = `
+        $res = Test-Connection -ComputerName 1.1.1.1 -Count 4 -ErrorAction SilentlyContinue
+        $times = @()
+        foreach ($r in $res) {
+          if ($null -ne $r.ResponseTime) { $times += [int]$r.ResponseTime }
+        }
+        [PSCustomObject]@{ times = $times } | ConvertTo-Json -Compress
+      `;
+      const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-Command', psScript], { timeout: 10000 });
+      let times = [];
+      try {
+        const parsed = JSON.parse(stdout.trim() || '{}');
+        if (Array.isArray(parsed.times)) times = parsed.times.map(Number).filter(Number.isFinite);
+        else if (typeof parsed.times === 'number') times = [parsed.times];
+      } catch {
+        times = [];
+      }
+      const sent = 4;
+      const received = times.length;
+      const lossPct = Math.round(((sent - received) / sent) * 100);
+      const avgMs = received ? Math.round(times.reduce((a, b) => a + b, 0) / received) : 0;
+      let jitterMs = 0;
+      if (received >= 2) {
+        let diffSum = 0;
+        for (let i = 1; i < received; i += 1) diffSum += Math.abs(times[i] - times[i - 1]);
+        jitterMs = Math.round(diffSum / (received - 1));
+      }
+      const status = lossPct > 0 || avgMs >= 60 ? 'bad' : (avgMs >= 30 || jitterMs >= 10 ? 'warn' : 'good');
+      const message = status === 'good'
+        ? `Ağ Temiz: ${avgMs} ms · Jitter ${jitterMs} ms · Kayıp %${lossPct}`
+        : `Ağ Uyarısı: ${avgMs} ms · Jitter ${jitterMs} ms · Kayıp %${lossPct}`;
+      return { ok: true, target: '1.1.1.1', avgMs, jitterMs, lossPct, status, message };
     },
     async setGpuPowerLimit(watts) {
       const w = Math.round(Number(watts));

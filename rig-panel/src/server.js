@@ -484,6 +484,19 @@ export async function createApp(options = {}) {
           return sendJson(res, 200, result);
         }
 
+        if (method === 'POST' && pathname === '/api/system/disk-clean') {
+          const result = await platform.cleanDisk();
+          watchdog.addLog('info', result.message);
+          await telemetry.sample();
+          return sendJson(res, 200, result);
+        }
+
+        if (method === 'POST' && pathname === '/api/network/ping-test') {
+          const result = await platform.runNetTest();
+          watchdog.addLog('info', result.message);
+          return sendJson(res, 200, result);
+        }
+
         if (method === 'POST' && pathname === '/api/system/recover') {
           const body = await readJsonBody(req);
           const result = await platform.emergencyRecover(body?.kind);
