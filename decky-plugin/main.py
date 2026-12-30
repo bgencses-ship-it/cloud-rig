@@ -20,7 +20,7 @@ from typing import Any
 
 import decky
 
-PLUGIN_VERSION = "1.6.0"
+PLUGIN_VERSION = "1.6.1"
 
 
 def _ssl_context() -> ssl.SSLContext:
@@ -631,6 +631,21 @@ class Plugin:
     async def run_ping_test(self) -> dict[str, Any]:
         def _run() -> dict[str, Any]:
             _, data = self._authed_request_sync("/api/network/ping-test", method="POST", body={}, timeout=12.0)
+            return data
+
+        try:
+            return await asyncio.to_thread(_run)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    async def send_key(self, key: str) -> dict[str, Any]:
+        def _run() -> dict[str, Any]:
+            _, data = self._authed_request_sync(
+                "/api/screen/key",
+                method="POST",
+                body={"key": str(key).strip()},
+                timeout=6.0,
+            )
             return data
 
         try:

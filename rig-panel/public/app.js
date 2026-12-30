@@ -544,21 +544,6 @@ function renderState(state) {
 
   renderSparkline(history);
 
-  // Power Plan segmented control
-  if (snapshot.powerPlan) {
-    $('powerPlanBar').querySelectorAll('button').forEach((b) => {
-      b.classList.toggle('active', b.dataset.plan === snapshot.powerPlan);
-    });
-  }
-
-  // GPU Power Limit segmented control
-  const plW = Number(gpu.powerLimitW || 0);
-  $('gpuPowerLimitLabel').textContent = plW > 0 ? `${plW} W` : '-- W';
-  const matchedPl = plW > 0 ? (plW <= 117 ? '100' : plW <= 150 ? '135' : '165') : '';
-  $('gpuPowerLimitBar').querySelectorAll('button').forEach((b) => {
-    b.classList.toggle('active', matchedPl && b.dataset.watts === matchedPl);
-  });
-
   // Automation / Watchdog
   $('healStreamLabel').textContent = detectedServer;
   if (watchdog) {
@@ -580,34 +565,17 @@ function renderState(state) {
       b.classList.toggle('active', Number(b.dataset.mins) === Number(watchdog.idleMinutes));
     });
 
-    if (watchdog.caffeinate?.active) {
-      $('watchdogBadge').textContent = 'İndirme Modu';
+    if (watchdog.downloadShutdown?.enabled) {
+      $('watchdogBadge').textContent = 'İndirme Takibi';
       $('watchdogBadge').className = 'pill-badge stream';
-      $('caffeinateSub').textContent = watchdog.caffeinate.indefinite
-        ? 'Süresiz açık'
-        : `Bitiş ${new Date(watchdog.caffeinate.until).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}`;
     } else if (watchdog.enabled && watchdog.remainingSec !== null) {
       const m = Math.floor(watchdog.remainingSec / 60);
       $('watchdogBadge').textContent = `Uykuya ${m} dk`;
       $('watchdogBadge').className = 'pill-badge warn tabular';
-      $('caffeinateSub').textContent = 'Kapalı';
     } else {
       $('watchdogBadge').textContent = 'Oto-Uyku Kapalı';
       $('watchdogBadge').className = 'pill-badge';
-      $('caffeinateSub').textContent = 'Kapalı';
     }
-
-    const activeCaff = !watchdog.caffeinate?.active
-      ? 'off'
-      : watchdog.caffeinate.indefinite
-        ? 'indefinite'
-        : String(Math.max(1, Math.min(4, Math.round((watchdog.caffeinate.until - Date.now()) / 3600000))) || '2');
-
-    $('caffeinateBar').querySelectorAll('button').forEach((b) => {
-      const v = b.dataset.caff;
-      const isMatch = v === activeCaff || (activeCaff === '3' && v === '4');
-      b.classList.toggle('active', isMatch);
-    });
 
     const dl = watchdog.downloadShutdown;
     if (dl) {
@@ -862,30 +830,6 @@ $('terminateStreamBtn').addEventListener('click', () => {
   });
 });
 
-$('powerPlanBar').addEventListener('click', async (e) => {
-  const btn = e.target.closest('button');
-  if (!btn) return;
-  try {
-    const res = await apiPost('/api/power/plan', { plan: btn.dataset.plan });
-    showToast(res.message);
-    await loadInitialState();
-  } catch (err) {
-    showToast(err.message);
-  }
-});
-
-$('gpuPowerLimitBar').addEventListener('click', async (e) => {
-  const btn = e.target.closest('button');
-  if (!btn) return;
-  try {
-    const res = await apiPost('/api/gpu/power-limit', { watts: Number(btn.dataset.watts) });
-    showToast(res.message);
-    await loadInitialState();
-  } catch (err) {
-    showToast(err.message);
-  }
-});
-
 $('toggleAutoProfileSwitch').addEventListener('click', async () => {
   try {
     const next = !(currentState?.watchdog?.autoGameProfile);
@@ -922,17 +866,6 @@ $('idleMinutesBar').addEventListener('click', async (e) => {
   if (!btn) return;
   try {
     await apiPost('/api/watchdog', { idleMinutes: Number(btn.dataset.mins) });
-    await loadInitialState();
-  } catch (err) { showToast(err.message); }
-});
-
-$('caffeinateBar').addEventListener('click', async (e) => {
-  const btn = e.target.closest('button');
-  if (!btn) return;
-  const v = btn.dataset.caff;
-  try {
-    const payload = v === 'off' ? { mode: 'off' } : v === 'indefinite' ? { mode: 'indefinite' } : { hours: Number(v) };
-    await apiPost('/api/caffeinate', payload);
     await loadInitialState();
   } catch (err) { showToast(err.message); }
 });

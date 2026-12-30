@@ -88,28 +88,6 @@
         <button class="btn-amber" data-confirm-action="reboot" data-confirm-label="Bilgisayarı yeniden başlat?" type="button">Yeniden Başlat</button>
         <button class="btn-rose" data-confirm-action="shutdown" data-confirm-label="Bilgisayarı ve akıllı prizi (35sn sonra) tamamen kapat?" type="button">Bilgisayarı Kapat</button>
       </div>
-      <div class="divider"></div>
-      <div class="seg-block">
-        <div class="seg-head">
-          <span class="seg-label">Windows Güç Planı</span>
-        </div>
-        <div class="segmented" id="powerPlanBar">
-          <button data-plan="balanced" type="button">Dengeli</button>
-          <button data-plan="performance" type="button">Performans</button>
-          <button data-plan="powersaver" type="button">Tasarruf</button>
-        </div>
-      </div>
-      <div class="seg-block">
-        <div class="seg-head">
-          <span class="seg-label">RTX Güç Limiti</span>
-          <span id="gpuPowerLimitLabel" class="muted tabular">-- W</span>
-        </div>
-        <div class="segmented" id="gpuPowerLimitBar">
-          <button data-watts="100" type="button">Sessiz 100W</button>
-          <button data-watts="135" type="button">Verimli 135W</button>
-          <button data-watts="165" type="button">Tam 165W</button>
-        </div>
-      </div>
     </section>
 
     <!-- 3. Otomasyon & İndirme Modu -->
@@ -134,25 +112,12 @@
 
       <div class="divider"></div>
 
-      <div class="seg-block">
-        <div class="seg-head">
-          <span class="seg-label">İndirme Modu (Uyanık Tut)</span>
-          <span id="caffeinateSub" class="muted tabular">Kapalı</span>
+      <div class="seg-head">
+        <div>
+          <div class="seg-label">İndirme Bitince Kapat &amp; Priz Kes</div>
+          <div id="dlShutdownSub" class="muted tabular">Kapalı</div>
         </div>
-        <div class="segmented" id="caffeinateBar">
-          <button data-caff="off" type="button">Kapalı</button>
-          <button data-caff="1" type="button">1s</button>
-          <button data-caff="2" type="button">2s</button>
-          <button data-caff="4" type="button">4s</button>
-          <button data-caff="indefinite" type="button">Süresiz</button>
-        </div>
-        <div class="seg-head" style="margin-top:4px;">
-          <div>
-            <div class="seg-label">İndirme Bitince Kapat &amp; Priz Kes</div>
-            <div id="dlShutdownSub" class="muted tabular">Kapalı</div>
-          </div>
-          <button id="toggleDlShutdownSwitch" class="switch" type="button" aria-label="İndirme Bitince Kapat"></button>
-        </div>
+        <button id="toggleDlShutdownSwitch" class="switch" type="button" aria-label="İndirme Bitince Kapat"></button>
       </div>
 
       <div class="divider"></div>

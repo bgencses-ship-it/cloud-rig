@@ -11,7 +11,7 @@ import { callable, definePlugin, toaster } from "@decky/api";
 import { CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { FaCloud, FaPowerOff, FaRedo, FaShieldAlt, FaSyncAlt, FaTimes } from "react-icons/fa";
 
-const PLUGIN_VERSION = "1.6.0";
+const PLUGIN_VERSION = "1.6.1";
 
 interface RigSettings {
   lanIp: string;
@@ -112,14 +112,12 @@ const powerAction = callable<[action: string], { ok: boolean; message?: string; 
 const closeGame = callable<[], { ok: boolean; message?: string; error?: string }>("close_game");
 const finishAndSleep = callable<[shutdown?: boolean], { ok: boolean; message?: string; error?: string }>("finish_and_sleep");
 const terminateStream = callable<[], { ok: boolean; message?: string; error?: string }>("terminate_stream");
-const setPowerPlan = callable<[plan: string], { ok: boolean; message?: string; error?: string }>("set_power_plan");
-const setGpuPowerLimit = callable<[watts: number], { ok: boolean; message?: string; error?: string }>("set_gpu_power_limit");
 const setAutoGameProfile = callable<[enabled: boolean], { ok: boolean; error?: string }>("set_auto_game_profile");
 const ramBoost = callable<[], { ok: boolean; message?: string; error?: string }>("ram_boost");
 const cleanDisk = callable<[], { ok: boolean; message?: string; error?: string }>("clean_disk");
 const runPingTest = callable<[], { ok: boolean; message?: string; error?: string }>("run_ping_test");
+const sendKey = callable<[key: string], { ok: boolean; message?: string; error?: string }>("send_key");
 const restartService = callable<[serviceKey: string], { ok: boolean; message?: string; error?: string }>("restart_service");
-const setCaffeinate = callable<[mode: string, hours: number], { ok: boolean; error?: string }>("set_caffeinate");
 const setDownloadShutdown = callable<[enabled: boolean], { ok: boolean; error?: string }>("set_download_shutdown");
 const setWatchdog = callable<[enabled: boolean, idleMinutes: number, autoHeal: boolean, autoHealTs: boolean], { ok: boolean; error?: string }>("set_watchdog");
 const killProcess = callable<[pid: number], { ok: boolean; message?: string; error?: string }>("kill_process");
@@ -201,22 +199,6 @@ function actionBtnStyle(tone: "soft" | "amber" | "rose" | "emerald" | "cyan" = "
     color: armed ? "#ffffff" : palette.color,
     textAlign: "center",
   };
-}
-
-function formatCaffeinateSub(caff?: { active?: boolean; indefinite?: boolean; remainingSec?: number | null }): string {
-  if (!caff?.active) return "Kapalı";
-  if (caff.indefinite) return "Süresiz Aktif";
-  const mins = Math.max(1, Math.round((caff.remainingSec || 0) / 60));
-  return mins >= 60 ? `${Math.floor(mins / 60)}s ${mins % 60}dk` : `${mins} dk`;
-}
-
-function activeCaffKey(caff?: { active?: boolean; indefinite?: boolean; remainingSec?: number | null }): string {
-  if (!caff?.active) return "off";
-  if (caff.indefinite) return "indefinite";
-  const hrs = (caff.remainingSec || 0) / 3600;
-  if (hrs <= 1.2) return "1";
-  if (hrs <= 2.5) return "2";
-  return "4";
 }
 
 function Content() {
@@ -324,11 +306,7 @@ function Content() {
 
   const procs = status?.processes || [];
   const visibleProcs = showAllApps ? procs : procs.slice(0, 5);
-  const caffMode = activeCaffKey(status?.watchdog?.caffeinate);
   const idleMins = status?.watchdog?.idleMinutes ?? 30;
-  const activePlan = status?.powerPlan || "balanced";
-  const powerLimitW = gpu?.powerLimitW || 0;
-  const matchedPl = powerLimitW > 0 ? (powerLimitW <= 117 ? 100 : powerLimitW <= 150 ? 135 : 165) : 0;
   const isGamingNow = Boolean(status?.stream?.activeSession || gpuLoad >= 35);
   const streamHealthLabel = !isGamingNow
     ? "Hazır"
@@ -621,50 +599,60 @@ function Content() {
             <PanelSectionRow>
               <div style={{ width: "100%" }}>
                 <div style={{ fontSize: 11, fontWeight: 600, color: C.muted, marginBottom: 5 }}>
-                  Windows Güç Planı
+                  Klavye Kısayolları
                 </div>
-                <Focusable flow-children="horizontal" style={segWrapStyle}>
-                  {[
-                    { key: "balanced", label: "Dengeli" },
-                    { key: "performance", label: "Performans" },
-                    { key: "powersaver", label: "Tasarruf" },
-                  ].map((item) => (
-                    <DialogButton
-                      key={item.key}
-                      disabled={busy}
-                      style={segBtnStyle(activePlan === item.key)}
-                      onClick={() => runAction(() => setPowerPlan(item.key), "Güç Planı", `${item.label} seçildi.`)}
-                    >
-                      {item.label}
-                    </DialogButton>
-                  ))}
+                <Focusable flow-children="horizontal" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 5, width: "100%", marginBottom: 6 }}>
+                  <DialogButton
+                    disabled={busy}
+                    style={actionBtnStyle("soft")}
+                    onClick={() => runAction(() => sendKey("enter"), "Kısayol", "Enter gönderildi.")}
+                  >
+                    Enter
+                  </DialogButton>
+                  <DialogButton
+                    disabled={busy}
+                    style={actionBtnStyle("soft")}
+                    onClick={() => runAction(() => sendKey("esc"), "Kısayol", "Esc gönderildi.")}
+                  >
+                    Esc
+                  </DialogButton>
+                  <DialogButton
+                    disabled={busy}
+                    style={actionBtnStyle("soft")}
+                    onClick={() => runAction(() => sendKey("space"), "Kısayol", "Space gönderildi.")}
+                  >
+                    Space
+                  </DialogButton>
+                  <DialogButton
+                    disabled={busy}
+                    style={actionBtnStyle("rose", armedKey === "key-altf4")}
+                    onClick={() => runDoubleTap("key-altf4", () => sendKey("alt_f4"), "Alt+F4 gönderildi.")}
+                  >
+                    {armedKey === "key-altf4" ? "Onayla" : "Alt+F4"}
+                  </DialogButton>
                 </Focusable>
-              </div>
-            </PanelSectionRow>
-
-            <PanelSectionRow>
-              <div style={{ width: "100%" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 5 }}>
-                  <span style={{ fontSize: 11, fontWeight: 600, color: C.muted }}>RTX Güç Limiti</span>
-                  <span style={{ fontSize: 10.5, color: C.soft, fontVariantNumeric: "tabular-nums" }}>
-                    {powerLimitW > 0 ? `${powerLimitW}W` : "--"}
-                  </span>
-                </div>
-                <Focusable flow-children="horizontal" style={segWrapStyle}>
-                  {[
-                    { watts: 100, label: "100W" },
-                    { watts: 135, label: "135W" },
-                    { watts: 165, label: "165W" },
-                  ].map((opt) => (
-                    <DialogButton
-                      key={opt.watts}
-                      disabled={busy}
-                      style={segBtnStyle(matchedPl === opt.watts)}
-                      onClick={() => runAction(() => setGpuPowerLimit(opt.watts), "RTX Güç Limiti", `${opt.label} ayarlandı.`)}
-                    >
-                      {opt.label}
-                    </DialogButton>
-                  ))}
+                <Focusable flow-children="horizontal" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 5, width: "100%" }}>
+                  <DialogButton
+                    disabled={busy}
+                    style={actionBtnStyle("soft")}
+                    onClick={() => runAction(() => sendKey("alt_tab"), "Kısayol", "Alt+Tab gönderildi.")}
+                  >
+                    Alt+Tab
+                  </DialogButton>
+                  <DialogButton
+                    disabled={busy}
+                    style={actionBtnStyle("soft")}
+                    onClick={() => runAction(() => sendKey("win_d"), "Kısayol", "Win+D gönderildi.")}
+                  >
+                    Win+D
+                  </DialogButton>
+                  <DialogButton
+                    disabled={busy}
+                    style={actionBtnStyle("soft")}
+                    onClick={() => runAction(() => sendKey("f5"), "Kısayol", "F5 gönderildi.")}
+                  >
+                    F5
+                  </DialogButton>
                 </Focusable>
               </div>
             </PanelSectionRow>
@@ -711,39 +699,6 @@ function Content() {
                   </DialogButton>
                 ))}
               </Focusable>
-            </PanelSectionRow>
-
-            <PanelSectionRow>
-              <div style={{ width: "100%" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 5 }}>
-                  <span style={{ fontSize: 11.5, fontWeight: 600, color: C.soft }}>İndirme Modu</span>
-                  <span style={{ fontSize: 10.5, color: caffMode === "off" ? C.muted : C.cyan, fontVariantNumeric: "tabular-nums" }}>
-                    {formatCaffeinateSub(status.watchdog?.caffeinate)}
-                  </span>
-                </div>
-                <Focusable flow-children="horizontal" style={segWrapStyle}>
-                  {[
-                    { key: "off", label: "Kapalı", mode: "off", hours: 0 },
-                    { key: "1", label: "1s", mode: "timed", hours: 1 },
-                    { key: "2", label: "2s", mode: "timed", hours: 2 },
-                    { key: "4", label: "4s", mode: "timed", hours: 4 },
-                    { key: "indefinite", label: "∞", mode: "indefinite", hours: 0 },
-                  ].map((opt) => (
-                    <DialogButton
-                      key={opt.key}
-                      disabled={busy}
-                      style={segBtnStyle(caffMode === opt.key)}
-                      onClick={async () => {
-                        await setCaffeinate(opt.mode, opt.hours);
-                        notify("İndirme Modu", opt.key === "off" ? "Kapatıldı." : `${opt.label === "∞" ? "Süresiz" : opt.label} açıldı.`);
-                        await refresh();
-                      }}
-                    >
-                      {opt.label}
-                    </DialogButton>
-                  ))}
-                </Focusable>
-              </div>
             </PanelSectionRow>
 
             <PanelSectionRow>
