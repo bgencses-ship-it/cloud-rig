@@ -20,7 +20,7 @@ from typing import Any
 
 import decky
 
-PLUGIN_VERSION = "1.6.5"
+PLUGIN_VERSION = "1.7.0"
 
 
 def _ssl_context() -> ssl.SSLContext:
@@ -64,6 +64,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "tuyaSwitchCode": "switch_1",
     "tempAlertThreshold": 83,
     "githubRepo": "bgencses-ship-it/cloud-rig",
+    "overlayLevel": 0,
 }
 
 
@@ -173,6 +174,13 @@ def send_wol_sync(mac: str, lan_ip: str = "", port: int = 9) -> list[str]:
 class Plugin:
     settings: dict[str, Any] = dict(DEFAULT_SETTINGS)
     tokens: dict[str, str] = {}
+    overlay_level: int = 0
+    overlay_task: asyncio.Task[Any] | None = None
+    mango_config_path: str | None = None
+    mango_original_content: str | None = None
+    last_ping_ms: float | None = None
+    last_loss_pct: int = 0
+    last_ping_ts: float = 0.0
 
     def _settings_path(self) -> str:
         return os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "settings.json")
@@ -203,10 +211,23 @@ class Plugin:
         except (TypeError, ValueError):
             merged["port"] = 8787
 
+        prev_conn = (
+            self.settings.get("lanIp"),
+            self.settings.get("tailscaleIp"),
+            self.settings.get("port"),
+            self.settings.get("pin"),
+        )
         with open(self._settings_path(), "w", encoding="utf-8") as f:
             json.dump(merged, f, indent=2)
         self.settings = merged
-        self.tokens.clear()
+        next_conn = (
+            merged.get("lanIp"),
+            merged.get("tailscaleIp"),
+            merged.get("port"),
+            merged.get("pin"),
+        )
+        if prev_conn != next_conn:
+            self.tokens.clear()
         return merged
 
     def _http_json(
@@ -293,12 +314,271 @@ class Plugin:
             raise RuntimeError(data.get("error") or f"HTTP {status}")
         return source, data
 
+    def _find_mango_config_sync(self) -> str | None:
+        if self.mango_config_path and os.path.isdir(os.path.dirname(self.mango_config_path)):
+            return self.mango_config_path
+        proc_root = "/proc"
+        if not os.path.isdir(proc_root):
+            return None
+        for entry in os.listdir(proc_root):
+            if not entry.isdigit():
+                continue
+            proc_dir = os.path.join(proc_root, entry)
+            try:
+                with open(os.path.join(proc_dir, "cmdline"), "r", encoding="utf-8", errors="ignore") as f:
+                    cmdline = f.read()
+                if "mangoapp" not in cmdline:
+                    continue
+                with open(os.path.join(proc_dir, "environ"), "r", encoding="utf-8", errors="ignore") as f:
+                    env_raw = f.read()
+                for kv in env_raw.split("\0"):
+                    if kv.startswith("MANGOHUD_CONFIGFILE="):
+                        cfg_path = kv.split("=", 1)[1].strip()
+                        if cfg_path and os.path.isdir(os.path.dirname(cfg_path)):
+                            self.mango_config_path = cfg_path
+                            return cfg_path
+            except Exception:
+                continue
+        return None
+
+    def _measure_pc_ping_sync(self, host_ip: str) -> tuple[float | None, int]:
+        now = time.time()
+        if now - self.last_ping_ts < 3.5:
+            return self.last_ping_ms, self.last_loss_pct
+        self.last_ping_ts = now
+        ip = (host_ip or "").strip()
+        if not ip:
+            return self.last_ping_ms, self.last_loss_pct
+        try:
+            proc = subprocess.run(
+                ["ping", "-c", "3", "-i", "0.2", "-W", "1", ip],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+            )
+            out = proc.stdout or ""
+            loss_m = re.search(r"(\d+(?:\.\d+)?)%\s*packet loss", out)
+            loss_pct = int(round(float(loss_m.group(1)))) if loss_m else (100 if proc.returncode != 0 else 0)
+            rtt_m = re.search(r"=\s*[\d.]+/([\d.]+)/[\d.]+", out)
+            avg_ms = round(float(rtt_m.group(1)), 1) if rtt_m else None
+            self.last_ping_ms = avg_ms
+            self.last_loss_pct = loss_pct
+        except Exception:
+            pass
+        return self.last_ping_ms, self.last_loss_pct
+
+    def _render_mango_config(
+        self,
+        level: int,
+        snap: dict[str, Any] | None,
+        ping_ms: float | None,
+        loss_pct: int,
+    ) -> str:
+        header = (
+            "# cloudrig_overlay\n"
+            "control=mangohud\n"
+            "mangoapp_steam\n"
+            "fsr_steam_sharpness=5\n"
+            "nis_steam_sharpness=10\n"
+            "legacy_layout=0\n"
+        )
+        if level <= 0:
+            return (
+                "control=mangohud\n"
+                "mangoapp_steam\n"
+                "fsr_steam_sharpness=5\n"
+                "nis_steam_sharpness=10\n"
+                "no_display\n"
+            )
+
+        if not snap:
+            if level == 1:
+                return (
+                    header
+                    + "horizontal\n"
+                    + "hud_no_margin\n"
+                    + "fps=0\n"
+                    + "frametime=0\n"
+                    + "no_small_font\n"
+                    + "custom_text=PC Cevrimdisi\n"
+                )
+            return (
+                header
+                + ("horizontal\nhud_no_margin\n" if level == 2 else "position=top-left\n")
+                + "fps=1\n"
+                + ("frametime=0\n" if level == 2 else "frame_timing=1\nbattery\n")
+                + "no_small_font\n"
+                + "custom_text=CLOUD RIG: PC Cevrimdisi\n"
+            )
+
+        gpu = snap.get("gpu") or {}
+        cpu = snap.get("cpu") or {}
+        fps_info = snap.get("fps") or {}
+        net = snap.get("network") or {}
+
+        game_fps = fps_info.get("fps") if fps_info.get("active") and fps_info.get("fps") else None
+        low1 = fps_info.get("low1PctFps")
+        ft_ms = fps_info.get("frameTimeMs")
+        game_name = str(fps_info.get("app") or snap.get("hostName") or "Safak-PC")[:18]
+
+        gpu_load = int(gpu.get("loadPct") or 0)
+        gpu_temp = int(gpu.get("tempC") or 0)
+        gpu_w = int(gpu.get("powerW") or 0)
+        gpu_fan = int(gpu.get("fanPct") or 0)
+        nvenc = int(gpu.get("encoderPct") or 0)
+        vram_used = round((gpu.get("vramUsedMb") or 0) / 1024.0, 1)
+        vram_tot = round((gpu.get("vramTotalMb") or 0) / 1024.0, 1)
+        cpu_load = int(cpu.get("loadPct") or 0)
+        ram_used = round((cpu.get("ramUsedMb") or 0) / 1024.0, 1)
+        ram_tot = round((cpu.get("ramTotalMb") or 0) / 1024.0, 1)
+        down_mbs = float(net.get("downMBs") or 0.0)
+        ping_str = f"{ping_ms:.1f}ms" if ping_ms is not None else "--ms"
+
+        if level == 1:
+            fps_txt = f"PC {game_fps} FPS" if game_fps else "PC -- FPS"
+            return (
+                header
+                + "horizontal\n"
+                + "hud_no_margin\n"
+                + "fps=0\n"
+                + "frametime=0\n"
+                + "no_small_font\n"
+                + f"custom_text={fps_txt}\n"
+            )
+
+        if level == 2:
+            oyun_txt = f"OYUN {game_fps}" if game_fps else "OYUN --"
+            bar = f"{oyun_txt}  |  GPU %{gpu_load} {gpu_temp}C  |  CPU %{cpu_load}  |  {ping_str} %{loss_pct}"
+            return (
+                header
+                + "horizontal\n"
+                + "hud_no_margin\n"
+                + "fps=1\n"
+                + "frametime=0\n"
+                + "no_small_font\n"
+                + f"custom_text={bar}\n"
+            )
+
+        # Level 3: Detailed left HUD with stream FPS + frametime graph + PC & network telemetry + Deck battery
+        oyun_line = (
+            f"OYUN  {game_fps} FPS (%1:{low1} {ft_ms}ms)"
+            if game_fps
+            else "OYUN  -- FPS"
+        )
+        return (
+            header
+            + "position=top-left\n"
+            + "fps=1\n"
+            + "frame_timing=1\n"
+            + "battery\n"
+            + "no_small_font\n"
+            + f"custom_text=CLOUD RIG - {game_name}\n"
+            + f"custom_text={oyun_line}\n"
+            + f"custom_text=GPU   %{gpu_load} {gpu_temp}C {gpu_w}W Fan%{gpu_fan}\n"
+            + f"custom_text=VRAM  {vram_used}/{vram_tot}G NVENC %{nvenc}\n"
+            + f"custom_text=CPU   %{cpu_load} RAM {ram_used}/{ram_tot}G\n"
+            + f"custom_text=AG    {ping_str} Kayip %{loss_pct} D:{down_mbs:.1f}M\n"
+        )
+
+    def _write_mango_config_sync(self, content: str) -> bool:
+        cfg_path = self._find_mango_config_sync()
+        if not cfg_path:
+            return False
+        if self.mango_original_content is None and os.path.exists(cfg_path):
+            try:
+                with open(cfg_path, "r", encoding="utf-8", errors="ignore") as f:
+                    existing = f.read()
+                if not existing.lstrip().startswith("# cloudrig_overlay"):
+                    self.mango_original_content = existing
+            except Exception:
+                pass
+        # Keep the same inode by opening with "w" so mangoapp's inotify IN_MODIFY triggers reliably
+        with open(cfg_path, "w", encoding="utf-8") as f:
+            f.write(content)
+        return True
+
+    def _restore_mango_config_sync(self) -> None:
+        cfg_path = self._find_mango_config_sync()
+        if not cfg_path:
+            return
+        restore_txt = self.mango_original_content or self._render_mango_config(0, None, None, 0)
+        try:
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                f.write(restore_txt)
+        except Exception:
+            pass
+
+    def _tick_overlay_sync(self) -> None:
+        if self.overlay_level <= 0:
+            return
+        snap: dict[str, Any] | None = None
+        host_ip = str(self.settings.get("lanIp") or self.settings.get("tailscaleIp") or "").strip()
+        try:
+            source, data = self._authed_request_sync("/api/state", method="GET", timeout=1.8)
+            snap = data.get("snapshot") or {}
+            if source == "Tailscale" and self.settings.get("tailscaleIp"):
+                host_ip = str(self.settings.get("tailscaleIp")).strip()
+        except Exception:
+            snap = None
+        ping_ms, loss_pct = self._measure_pc_ping_sync(host_ip) if self.overlay_level >= 2 else (None, 0)
+        cfg_text = self._render_mango_config(self.overlay_level, snap, ping_ms, loss_pct)
+        self._write_mango_config_sync(cfg_text)
+
+    async def _overlay_loop(self) -> None:
+        while self.overlay_level > 0:
+            try:
+                await asyncio.to_thread(self._tick_overlay_sync)
+            except Exception as exc:
+                decky.logger.warning(f"Overlay loop tick error: {exc}")
+            await asyncio.sleep(1.5)
+
     async def _main(self) -> None:
-        self._load_settings_sync()
+        await asyncio.to_thread(self._load_settings_sync)
+        self.overlay_level = int(self.settings.get("overlayLevel", 0) or 0)
+        if self.overlay_level > 0:
+            self.overlay_task = asyncio.create_task(self._overlay_loop())
         decky.logger.info("Cloud Rig Decky Plugin baslatildi.")
 
     async def _unload(self) -> None:
+        self.overlay_level = 0
+        if self.overlay_task and not self.overlay_task.done():
+            self.overlay_task.cancel()
+        await asyncio.to_thread(self._restore_mango_config_sync)
         decky.logger.info("Cloud Rig Decky Plugin durduruldu.")
+
+    async def set_overlay_level(self, level: int) -> dict[str, Any]:
+        try:
+            lvl = int(level)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "Gecersiz overlay seviyesi."}
+        if lvl not in (0, 1, 2, 3):
+            return {"ok": False, "error": "Overlay seviyesi 0 ile 3 arasinda olmalidir."}
+
+        def _persist_and_init() -> dict[str, Any]:
+            self._save_settings_sync({"overlayLevel": lvl})
+            if lvl == 0:
+                self.overlay_level = 0
+                self._restore_mango_config_sync()
+                return {"ok": True, "level": 0, "message": "Oyun ici overlay kapatildi."}
+
+            cfg_path = self._find_mango_config_sync()
+            if not cfg_path:
+                return {"ok": False, "error": "SteamOS mangoapp bulunamadi (Gaming Mode gerekli)."}
+            self.overlay_level = lvl
+            self._tick_overlay_sync()
+            return {"ok": True, "level": lvl, "message": f"Overlay Seviye {lvl} acildi."}
+
+        res = await asyncio.to_thread(_persist_and_init)
+        if not res.get("ok"):
+            return res
+
+        if lvl == 0:
+            if self.overlay_task and not self.overlay_task.done():
+                self.overlay_task.cancel()
+                self.overlay_task = None
+        elif not self.overlay_task or self.overlay_task.done():
+            self.overlay_task = asyncio.create_task(self._overlay_loop())
+        return res
 
     async def get_settings(self) -> dict[str, Any]:
         return await asyncio.to_thread(self._load_settings_sync)
@@ -350,6 +630,7 @@ class Plugin:
                     "smartPlug": remote_sp,
                     "syncedPlug": synced_plug,
                     "powerPlan": snap.get("powerPlan", "balanced"),
+                    "overlayLevel": self.overlay_level,
                     "processes": [p for p in (snap.get("processes") or []) if not p.get("protected")][:15],
                     "error": None,
                 }
@@ -357,6 +638,7 @@ class Plugin:
                 return {
                     "online": False,
                     "source": "Offline",
+                    "overlayLevel": self.overlay_level,
                     "error": str(exc),
                 }
 

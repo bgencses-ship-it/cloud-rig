@@ -11,7 +11,7 @@ import { callable, definePlugin, toaster } from "@decky/api";
 import { CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { FaCloud, FaPowerOff, FaRedo, FaShieldAlt, FaSyncAlt, FaTimes } from "react-icons/fa";
 
-const PLUGIN_VERSION = "1.6.5";
+const PLUGIN_VERSION = "1.7.0";
 
 interface RigSettings {
   lanIp: string;
@@ -27,6 +27,7 @@ interface RigSettings {
   tuyaSwitchCode?: string;
   tempAlertThreshold?: number;
   githubRepo?: string;
+  overlayLevel?: number;
 }
 
 interface RigStatus {
@@ -103,6 +104,7 @@ interface RigStatus {
     mode?: string;
   };
   syncedPlug?: boolean;
+  overlayLevel?: number;
   processes?: Array<{
     pid: number;
     name: string;
@@ -123,6 +125,7 @@ const ramBoost = callable<[], { ok: boolean; message?: string; error?: string }>
 const cleanDisk = callable<[], { ok: boolean; message?: string; error?: string }>("clean_disk");
 const runPingTest = callable<[], { ok: boolean; message?: string; error?: string }>("run_ping_test");
 const sendKey = callable<[key: string], { ok: boolean; message?: string; error?: string }>("send_key");
+const setOverlayLevel = callable<[level: number], { ok: boolean; level?: number; message?: string; error?: string }>("set_overlay_level");
 const restartService = callable<[serviceKey: string], { ok: boolean; message?: string; error?: string }>("restart_service");
 const setDownloadShutdown = callable<[enabled: boolean], { ok: boolean; error?: string }>("set_download_shutdown");
 const setWatchdog = callable<[enabled: boolean, idleMinutes: number, autoHeal: boolean, autoHealTs: boolean], { ok: boolean; error?: string }>("set_watchdog");
@@ -237,6 +240,7 @@ function Content() {
   const [showSettings, setShowSettings] = useState(false);
   const [showAllApps, setShowAllApps] = useState(false);
   const [showKeys, setShowKeys] = useState(false);
+  const [overlayLevel, setOverlayLevelState] = useState<number>(0);
   const [armedKey, setArmedKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const lastTempAlertRef = useRef<number>(0);
@@ -245,6 +249,9 @@ function Content() {
     try {
       const next = await getStatus();
       setStatus(next);
+      if (typeof next.overlayLevel === "number") {
+        setOverlayLevelState(next.overlayLevel);
+      }
       if (next.syncedPlug) {
         getSettings().then(setSettings).catch(() => {});
         notify("Akıllı Priz", "Tuya ayarları PC'den otomatik senkronize edildi!");
@@ -568,6 +575,43 @@ function Content() {
             )}
           </>
         )}
+
+        <PanelSectionRow>
+          <div style={{ width: "100%", padding: "3px 0" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+              <span style={{ fontSize: 11.5, fontWeight: 600, color: C.soft }}>Oyun İçi Overlay</span>
+              <span style={{ fontSize: 10, color: overlayLevel > 0 ? C.cyan : C.muted }}>
+                {overlayLevel === 0
+                  ? "Kapalı"
+                  : overlayLevel === 1
+                  ? "PC Oyun FPS"
+                  : overlayLevel === 2
+                  ? "Yatay Bar · FPS · GPU · CPU · Ping"
+                  : "Detaylı + Grafik · VRAM · Pil"}
+              </span>
+            </div>
+            <Focusable flow-children="horizontal" style={segWrapStyle}>
+              {[
+                { lvl: 0, label: "Kapalı" },
+                { lvl: 1, label: "Sev 1" },
+                { lvl: 2, label: "Sev 2" },
+                { lvl: 3, label: "Sev 3" },
+              ].map((opt) => (
+                <DialogButton
+                  key={opt.lvl}
+                  disabled={busy}
+                  style={segBtnStyle(overlayLevel === opt.lvl)}
+                  onClick={async () => {
+                    setOverlayLevelState(opt.lvl);
+                    await runAction(() => setOverlayLevel(opt.lvl), "Overlay", `Seviye ${opt.lvl}`);
+                  }}
+                >
+                  {opt.label}
+                </DialogButton>
+              ))}
+            </Focusable>
+          </div>
+        </PanelSectionRow>
       </PanelSection>
 
       {status?.online && (
