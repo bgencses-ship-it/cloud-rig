@@ -11,7 +11,7 @@ import { callable, definePlugin, toaster } from "@decky/api";
 import { CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { FaCloud, FaPowerOff, FaRedo, FaShieldAlt, FaSyncAlt, FaTimes } from "react-icons/fa";
 
-const PLUGIN_VERSION = "1.6.2";
+const PLUGIN_VERSION = "1.6.3";
 
 interface RigSettings {
   lanIp: string;
@@ -217,6 +217,7 @@ function Content() {
   });
   const [showSettings, setShowSettings] = useState(false);
   const [showAllApps, setShowAllApps] = useState(false);
+  const [showKeys, setShowKeys] = useState(false);
   const [armedKey, setArmedKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const lastTempAlertRef = useRef<number>(0);
@@ -595,85 +596,110 @@ function Content() {
 
             <PanelSectionRow>
               <div style={{ width: "100%" }}>
-                <div style={{ fontSize: 11, fontWeight: 600, color: C.muted, marginBottom: 5 }}>
-                  Klavye Kısayolları
-                </div>
-                <Focusable flow-children="horizontal" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 5, width: "100%", marginBottom: 6 }}>
-                  <DialogButton
-                    disabled={busy}
-                    style={actionBtnStyle("soft")}
-                    onClick={() => runAction(() => sendKey("enter"), "Kısayol", "Enter gönderildi.")}
-                  >
-                    Enter
-                  </DialogButton>
-                  <DialogButton
-                    disabled={busy}
-                    style={actionBtnStyle("soft")}
-                    onClick={() => runAction(() => sendKey("esc"), "Kısayol", "Esc gönderildi.")}
-                  >
-                    Esc
-                  </DialogButton>
-                  <DialogButton
-                    disabled={busy}
-                    style={actionBtnStyle("soft")}
-                    onClick={() => runAction(() => sendKey("space"), "Kısayol", "Space gönderildi.")}
-                  >
-                    Space
-                  </DialogButton>
-                  <DialogButton
-                    disabled={busy}
-                    style={actionBtnStyle("rose", armedKey === "key-altf4")}
-                    onClick={() => runDoubleTap("key-altf4", () => sendKey("alt_f4"), "Alt+F4 gönderildi.")}
-                  >
-                    {armedKey === "key-altf4" ? "Onayla" : "Alt+F4"}
-                  </DialogButton>
-                </Focusable>
-                <Focusable flow-children="horizontal" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 5, width: "100%", marginBottom: 6 }}>
-                  <DialogButton
-                    disabled={busy}
-                    style={actionBtnStyle("soft")}
-                    onClick={() => runAction(() => sendKey("alt_tab"), "Kısayol", "Alt+Tab gönderildi.")}
-                  >
-                    Alt+Tab
-                  </DialogButton>
-                  <DialogButton
-                    disabled={busy}
-                    style={actionBtnStyle("soft")}
-                    onClick={() => runAction(() => sendKey("win_d"), "Kısayol", "Win+D gönderildi.")}
-                  >
-                    Win+D
-                  </DialogButton>
-                  <DialogButton
-                    disabled={busy}
-                    style={actionBtnStyle("soft")}
-                    onClick={() => runAction(() => sendKey("f5"), "Kısayol", "F5 gönderildi.")}
-                  >
-                    F5
-                  </DialogButton>
-                </Focusable>
-                <Focusable flow-children="horizontal" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 5, width: "100%" }}>
-                  <DialogButton
-                    disabled={busy}
-                    style={actionBtnStyle("soft")}
-                    onClick={() => runAction(() => sendKey("f7"), "Kısayol", "F7 gönderildi.")}
-                  >
-                    F7
-                  </DialogButton>
-                  <DialogButton
-                    disabled={busy}
-                    style={actionBtnStyle("soft")}
-                    onClick={() => runAction(() => sendKey("f9"), "Kısayol", "F9 gönderildi.")}
-                  >
-                    F9
-                  </DialogButton>
-                  <DialogButton
-                    disabled={busy}
-                    style={actionBtnStyle("soft")}
-                    onClick={() => runAction(() => sendKey("f10"), "Kısayol", "F10 gönderildi.")}
-                  >
-                    F10
-                  </DialogButton>
-                </Focusable>
+                <DialogButton
+                  disabled={busy}
+                  style={{
+                    ...actionBtnStyle("soft"),
+                    marginBottom: showKeys ? 6 : 0,
+                  }}
+                  onClick={() => setShowKeys((prev) => !prev)}
+                >
+                  {showKeys ? "Klavye Kısayolları ▲" : "Klavye Kısayolları ▼"}
+                </DialogButton>
+                {showKeys && (
+                  <>
+                    <Focusable flow-children="horizontal" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 5, width: "100%", marginBottom: 6 }}>
+                      <DialogButton
+                        disabled={busy}
+                        style={actionBtnStyle("soft")}
+                        onClick={() => runAction(() => sendKey("enter"), "Kısayol", "Enter gönderildi.")}
+                      >
+                        Enter
+                      </DialogButton>
+                      <DialogButton
+                        disabled={busy}
+                        style={actionBtnStyle("soft")}
+                        onClick={() => runAction(() => sendKey("esc"), "Kısayol", "Esc gönderildi.")}
+                      >
+                        Esc
+                      </DialogButton>
+                      <DialogButton
+                        disabled={busy}
+                        style={actionBtnStyle("soft")}
+                        onClick={() => runAction(() => sendKey("space"), "Kısayol", "Space gönderildi.")}
+                      >
+                        Space
+                      </DialogButton>
+                      <DialogButton
+                        disabled={busy}
+                        style={actionBtnStyle("rose", armedKey === "key-altf4")}
+                        onClick={() => runDoubleTap("key-altf4", () => sendKey("alt_f4"), "Alt+F4 gönderildi.")}
+                      >
+                        {armedKey === "key-altf4" ? "Onayla" : "Alt+F4"}
+                      </DialogButton>
+                    </Focusable>
+                    <Focusable flow-children="horizontal" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 5, width: "100%", marginBottom: 6 }}>
+                      <DialogButton
+                        disabled={busy}
+                        style={actionBtnStyle("soft")}
+                        onClick={() => runAction(() => sendKey("alt_tab"), "Kısayol", "Alt+Tab gönderildi.")}
+                      >
+                        Alt+Tab
+                      </DialogButton>
+                      <DialogButton
+                        disabled={busy}
+                        style={actionBtnStyle("soft")}
+                        onClick={() => runAction(() => sendKey("win_d"), "Kısayol", "Win+D gönderildi.")}
+                      >
+                        Win+D
+                      </DialogButton>
+                      <DialogButton
+                        disabled={busy}
+                        style={actionBtnStyle("soft")}
+                        onClick={() => runAction(() => sendKey("alt_enter"), "Kısayol", "Alt+Enter gönderildi.")}
+                      >
+                        Alt+Ent
+                      </DialogButton>
+                      <DialogButton
+                        disabled={busy}
+                        style={actionBtnStyle("cyan")}
+                        onClick={() => runAction(() => sendKey("win_alt_b"), "HDR", "Win+Alt+B gönderildi.")}
+                      >
+                        HDR
+                      </DialogButton>
+                    </Focusable>
+                    <Focusable flow-children="horizontal" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 5, width: "100%" }}>
+                      <DialogButton
+                        disabled={busy}
+                        style={actionBtnStyle("soft")}
+                        onClick={() => runAction(() => sendKey("f5"), "Kısayol", "F5 gönderildi.")}
+                      >
+                        F5
+                      </DialogButton>
+                      <DialogButton
+                        disabled={busy}
+                        style={actionBtnStyle("soft")}
+                        onClick={() => runAction(() => sendKey("f7"), "Kısayol", "F7 gönderildi.")}
+                      >
+                        F7
+                      </DialogButton>
+                      <DialogButton
+                        disabled={busy}
+                        style={actionBtnStyle("soft")}
+                        onClick={() => runAction(() => sendKey("f9"), "Kısayol", "F9 gönderildi.")}
+                      >
+                        F9
+                      </DialogButton>
+                      <DialogButton
+                        disabled={busy}
+                        style={actionBtnStyle("soft")}
+                        onClick={() => runAction(() => sendKey("f10"), "Kısayol", "F10 gönderildi.")}
+                      >
+                        F10
+                      </DialogButton>
+                    </Focusable>
+                  </>
+                )}
               </div>
             </PanelSectionRow>
           </PanelSection>

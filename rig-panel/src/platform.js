@@ -360,7 +360,7 @@ function createMockAdapter() {
       return { contentType: 'image/svg+xml', buffer: Buffer.from(svg, 'utf8') };
     },
     async sendKey(key) {
-      const allowed = new Set(['enter', 'esc', 'space', 'alt_f4', 'alt_tab', 'win_d', 'f5', 'f7', 'f9', 'f10']);
+      const allowed = new Set(['enter', 'esc', 'space', 'alt_f4', 'alt_tab', 'win_d', 'alt_enter', 'win_alt_b', 'f5', 'f7', 'f9', 'f10']);
       if (!allowed.has(key)) throw new Error(`Geçersiz tuş: ${key}`);
       return { ok: true, key, simulated: true, message: `${key.toUpperCase()} tuşu gönderildi (Simülasyon).` };
     },
@@ -1129,16 +1129,18 @@ try {
     },
     async sendKey(key) {
       const keyDefs = {
-        enter: { vk: 0x0D, mod: 0 },
-        esc: { vk: 0x1B, mod: 0 },
-        space: { vk: 0x20, mod: 0 },
-        alt_f4: { vk: 0x73, mod: 0x12 },
-        alt_tab: { vk: 0x09, mod: 0x12 },
-        win_d: { vk: 0x44, mod: 0x5B },
-        f5: { vk: 0x74, mod: 0 },
-        f7: { vk: 0x76, mod: 0 },
-        f9: { vk: 0x78, mod: 0 },
-        f10: { vk: 0x79, mod: 0 }
+        enter: { vk: 0x0D, mod1: 0, mod2: 0 },
+        esc: { vk: 0x1B, mod1: 0, mod2: 0 },
+        space: { vk: 0x20, mod1: 0, mod2: 0 },
+        alt_f4: { vk: 0x73, mod1: 0x12, mod2: 0 },
+        alt_tab: { vk: 0x09, mod1: 0x12, mod2: 0 },
+        win_d: { vk: 0x44, mod1: 0x5B, mod2: 0 },
+        alt_enter: { vk: 0x0D, mod1: 0x12, mod2: 0 },
+        win_alt_b: { vk: 0x42, mod1: 0x5B, mod2: 0x12 },
+        f5: { vk: 0x74, mod1: 0, mod2: 0 },
+        f7: { vk: 0x76, mod1: 0, mod2: 0 },
+        f9: { vk: 0x78, mod1: 0, mod2: 0 },
+        f10: { vk: 0x79, mod1: 0, mod2: 0 }
       };
       const def = keyDefs[key];
       if (!def) {
@@ -1153,18 +1155,21 @@ public class KeyInject {
   [DllImport("user32.dll")] static extern uint MapVirtualKey(uint uCode, uint uMapType);
   [DllImport("user32.dll")] static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
   const uint KEYEVENTF_KEYUP = 0x0002;
-  public static void Tap(byte vk, byte modVk) {
-    byte modScan = modVk != 0 ? (byte)MapVirtualKey(modVk, 0) : (byte)0;
+  public static void Tap(byte vk, byte mod1, byte mod2) {
+    byte m1Scan = mod1 != 0 ? (byte)MapVirtualKey(mod1, 0) : (byte)0;
+    byte m2Scan = mod2 != 0 ? (byte)MapVirtualKey(mod2, 0) : (byte)0;
     byte scan = (byte)MapVirtualKey(vk, 0);
-    if (modVk != 0) { keybd_event(modVk, modScan, 0, UIntPtr.Zero); Thread.Sleep(40); }
+    if (mod1 != 0) { keybd_event(mod1, m1Scan, 0, UIntPtr.Zero); Thread.Sleep(30); }
+    if (mod2 != 0) { keybd_event(mod2, m2Scan, 0, UIntPtr.Zero); Thread.Sleep(30); }
     keybd_event(vk, scan, 0, UIntPtr.Zero);
     Thread.Sleep(60);
     keybd_event(vk, scan, KEYEVENTF_KEYUP, UIntPtr.Zero);
-    if (modVk != 0) { Thread.Sleep(40); keybd_event(modVk, modScan, KEYEVENTF_KEYUP, UIntPtr.Zero); }
+    if (mod2 != 0) { Thread.Sleep(30); keybd_event(mod2, m2Scan, KEYEVENTF_KEYUP, UIntPtr.Zero); }
+    if (mod1 != 0) { Thread.Sleep(30); keybd_event(mod1, m1Scan, KEYEVENTF_KEYUP, UIntPtr.Zero); }
   }
 }
 "@
-[KeyInject]::Tap(${def.vk}, ${def.mod})
+[KeyInject]::Tap(${def.vk}, ${def.mod1}, ${def.mod2})
 `;
       await runInteractivePs('CloudRigKeySend', keyPs, 6000);
       return { ok: true, key, message: `${key.toUpperCase()} tuşu gönderildi.` };
