@@ -20,7 +20,7 @@ from typing import Any
 
 import decky
 
-PLUGIN_VERSION = "1.6.1"
+PLUGIN_VERSION = "1.6.2"
 
 
 def _ssl_context() -> ssl.SSLContext:
@@ -587,20 +587,6 @@ class Plugin:
     async def set_gpu_power_limit(self, watts: int) -> dict[str, Any]:
         def _run() -> dict[str, Any]:
             _, data = self._authed_request_sync("/api/gpu/power-limit", method="POST", body={"watts": int(watts)})
-            return data
-
-        try:
-            return await asyncio.to_thread(_run)
-        except Exception as exc:
-            return {"ok": False, "error": str(exc)}
-
-    async def set_auto_game_profile(self, enabled: bool) -> dict[str, Any]:
-        def _run() -> dict[str, Any]:
-            _, data = self._authed_request_sync(
-                "/api/watchdog/auto-profile",
-                method="POST",
-                body={"enabled": bool(enabled)},
-            )
             return data
 
         try:

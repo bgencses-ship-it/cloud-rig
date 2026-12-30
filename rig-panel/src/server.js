@@ -149,15 +149,6 @@ export async function createApp(options = {}) {
     onRestartTailscale: async () => {
       await platform.restartService('tailscale');
     },
-    onApplyGameProfile: async (mode) => {
-      if (mode === 'gaming') {
-        await platform.setPowerPlan('performance').catch(() => {});
-        await platform.setGpuPowerLimit(165).catch(() => {});
-      } else {
-        await platform.setPowerPlan('balanced').catch(() => {});
-        await platform.setGpuPowerLimit(100).catch(() => {});
-      }
-    },
     onNotify: async (key, title, message, cooldownMs, priority) => {
       await notifier.send(title, message, { key, cooldownMs, priority });
     }
@@ -412,12 +403,6 @@ export async function createApp(options = {}) {
         if (method === 'POST' && pathname === '/api/watchdog/download-shutdown') {
           const body = await readJsonBody(req);
           const state = watchdog.setDownloadAutoShutdown(Boolean(body?.enabled));
-          return sendJson(res, 200, { ok: true, watchdog: state });
-        }
-
-        if (method === 'POST' && pathname === '/api/watchdog/auto-profile') {
-          const body = await readJsonBody(req);
-          const state = watchdog.setAutoGameProfile(Boolean(body?.enabled));
           return sendJson(res, 200, { ok: true, watchdog: state });
         }
 

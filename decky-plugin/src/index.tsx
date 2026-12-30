@@ -11,7 +11,7 @@ import { callable, definePlugin, toaster } from "@decky/api";
 import { CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { FaCloud, FaPowerOff, FaRedo, FaShieldAlt, FaSyncAlt, FaTimes } from "react-icons/fa";
 
-const PLUGIN_VERSION = "1.6.1";
+const PLUGIN_VERSION = "1.6.2";
 
 interface RigSettings {
   lanIp: string;
@@ -79,8 +79,6 @@ interface RigStatus {
     idleMinutes?: number;
     autoHealStreaming?: boolean;
     autoHealTailscale?: boolean;
-    autoGameProfile?: boolean;
-    activeAutoProfile?: string | null;
     caffeinate?: {
       active?: boolean;
       indefinite?: boolean;
@@ -112,7 +110,6 @@ const powerAction = callable<[action: string], { ok: boolean; message?: string; 
 const closeGame = callable<[], { ok: boolean; message?: string; error?: string }>("close_game");
 const finishAndSleep = callable<[shutdown?: boolean], { ok: boolean; message?: string; error?: string }>("finish_and_sleep");
 const terminateStream = callable<[], { ok: boolean; message?: string; error?: string }>("terminate_stream");
-const setAutoGameProfile = callable<[enabled: boolean], { ok: boolean; error?: string }>("set_auto_game_profile");
 const ramBoost = callable<[], { ok: boolean; message?: string; error?: string }>("ram_boost");
 const cleanDisk = callable<[], { ok: boolean; message?: string; error?: string }>("clean_disk");
 const runPingTest = callable<[], { ok: boolean; message?: string; error?: string }>("run_ping_test");
@@ -631,7 +628,7 @@ function Content() {
                     {armedKey === "key-altf4" ? "Onayla" : "Alt+F4"}
                   </DialogButton>
                 </Focusable>
-                <Focusable flow-children="horizontal" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 5, width: "100%" }}>
+                <Focusable flow-children="horizontal" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 5, width: "100%", marginBottom: 6 }}>
                   <DialogButton
                     disabled={busy}
                     style={actionBtnStyle("soft")}
@@ -652,6 +649,29 @@ function Content() {
                     onClick={() => runAction(() => sendKey("f5"), "Kısayol", "F5 gönderildi.")}
                   >
                     F5
+                  </DialogButton>
+                </Focusable>
+                <Focusable flow-children="horizontal" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 5, width: "100%" }}>
+                  <DialogButton
+                    disabled={busy}
+                    style={actionBtnStyle("soft")}
+                    onClick={() => runAction(() => sendKey("f7"), "Kısayol", "F7 gönderildi.")}
+                  >
+                    F7
+                  </DialogButton>
+                  <DialogButton
+                    disabled={busy}
+                    style={actionBtnStyle("soft")}
+                    onClick={() => runAction(() => sendKey("f9"), "Kısayol", "F9 gönderildi.")}
+                  >
+                    F9
+                  </DialogButton>
+                  <DialogButton
+                    disabled={busy}
+                    style={actionBtnStyle("soft")}
+                    onClick={() => runAction(() => sendKey("f10"), "Kısayol", "F10 gönderildi.")}
+                  >
+                    F10
                   </DialogButton>
                 </Focusable>
               </div>
@@ -715,27 +735,6 @@ function Content() {
                 onChange={async (checked) => {
                   await setDownloadShutdown(checked);
                   notify("İndirme Takibi", checked ? "Bitince PC + Priz kapanacak." : "İptal edildi.");
-                  await refresh();
-                }}
-              />
-            </PanelSectionRow>
-
-            <PanelSectionRow>
-              <ToggleField
-                label="Oyun Bazlı Otomatik Mod"
-                description={
-                  status.watchdog?.autoGameProfile
-                    ? status.watchdog?.activeAutoProfile === "gaming"
-                      ? "Oyunda: Performans + 165W"
-                      : status.watchdog?.activeAutoProfile === "idle"
-                      ? "Boşta: Dengeli + 100W"
-                      : "Oyunda 165W · Boşta 100W"
-                    : "Kapalı"
-                }
-                checked={Boolean(status.watchdog?.autoGameProfile)}
-                onChange={async (checked) => {
-                  await setAutoGameProfile(checked);
-                  notify("Otomatik Mod", checked ? "Oyun bazlı mod açıldı." : "Kapatıldı.");
                   await refresh();
                 }}
               />

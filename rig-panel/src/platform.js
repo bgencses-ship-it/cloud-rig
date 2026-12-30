@@ -360,7 +360,7 @@ function createMockAdapter() {
       return { contentType: 'image/svg+xml', buffer: Buffer.from(svg, 'utf8') };
     },
     async sendKey(key) {
-      const allowed = new Set(['enter', 'esc', 'space', 'alt_f4', 'alt_tab', 'win_d', 'f5']);
+      const allowed = new Set(['enter', 'esc', 'space', 'alt_f4', 'alt_tab', 'win_d', 'f5', 'f7', 'f9', 'f10']);
       if (!allowed.has(key)) throw new Error(`Geçersiz tuş: ${key}`);
       return { ok: true, key, simulated: true, message: `${key.toUpperCase()} tuşu gönderildi (Simülasyon).` };
     },
@@ -1135,7 +1135,10 @@ try {
         alt_f4: { vk: 0x73, mod: 0x12 },
         alt_tab: { vk: 0x09, mod: 0x12 },
         win_d: { vk: 0x44, mod: 0x5B },
-        f5: { vk: 0x74, mod: 0 }
+        f5: { vk: 0x74, mod: 0 },
+        f7: { vk: 0x76, mod: 0 },
+        f9: { vk: 0x78, mod: 0 },
+        f10: { vk: 0x79, mod: 0 }
       };
       const def = keyDefs[key];
       if (!def) {

@@ -550,16 +550,6 @@ function renderState(state) {
     $('toggleWatchdogSwitch').classList.toggle('on', Boolean(watchdog.enabled));
     $('toggleAutoHealSwitch').classList.toggle('on', Boolean(watchdog.autoHealStreaming));
     $('toggleAutoHealTsSwitch').classList.toggle('on', Boolean(watchdog.autoHealTailscale));
-    $('toggleAutoProfileSwitch').classList.toggle('on', Boolean(watchdog.autoGameProfile));
-    if (watchdog.autoGameProfile) {
-      $('autoProfileSub').textContent = watchdog.activeAutoProfile === 'gaming'
-        ? 'Aktif: Oyunda (165W)'
-        : watchdog.activeAutoProfile === 'idle'
-          ? 'Aktif: Boşta (100W)'
-          : 'Aktif (Oyunda 165W · Boşta 100W)';
-    } else {
-      $('autoProfileSub').textContent = 'Kapalı';
-    }
 
     $('idleMinutesBar').querySelectorAll('button').forEach((b) => {
       b.classList.toggle('active', Number(b.dataset.mins) === Number(watchdog.idleMinutes));
@@ -828,15 +818,6 @@ $('terminateStreamBtn').addEventListener('click', () => {
     const res = await apiPost('/api/stream/terminate');
     showToast(res.message);
   });
-});
-
-$('toggleAutoProfileSwitch').addEventListener('click', async () => {
-  try {
-    const next = !(currentState?.watchdog?.autoGameProfile);
-    await apiPost('/api/watchdog/auto-profile', { enabled: next });
-    showToast(next ? 'Oyun bazlı otomatik mod açıldı.' : 'Oyun bazlı otomatik mod kapatıldı.');
-    await loadInitialState();
-  } catch (err) { showToast(err.message); }
 });
 
 $('ramBoostBtn').addEventListener('click', async () => {
