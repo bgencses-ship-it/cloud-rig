@@ -11,7 +11,7 @@ import { callable, definePlugin, toaster } from "@decky/api";
 import { CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { FaCloud, FaPowerOff, FaRedo, FaShieldAlt, FaSyncAlt, FaTimes } from "react-icons/fa";
 
-const PLUGIN_VERSION = "1.6.3";
+const PLUGIN_VERSION = "1.6.4";
 
 interface RigSettings {
   lanIp: string;
@@ -141,8 +141,8 @@ const C = {
 
 const segWrapStyle: CSSProperties = {
   display: "flex",
-  gap: 4,
-  padding: 3,
+  gap: 7,
+  padding: 5,
   background: "#080b10",
   border: `1px solid ${C.border}`,
   borderRadius: 10,
@@ -152,8 +152,17 @@ const segWrapStyle: CSSProperties = {
 const grid2Style: CSSProperties = {
   display: "grid",
   gridTemplateColumns: "1fr 1fr",
-  gap: 6,
+  gap: 10,
   width: "100%",
+  padding: "3px 0",
+};
+
+const grid3Style: CSSProperties = {
+  display: "grid",
+  gridTemplateColumns: "1fr 1fr 1fr",
+  gap: 10,
+  width: "100%",
+  padding: "3px 0",
 };
 
 function segBtnStyle(active: boolean): CSSProperties {
@@ -186,11 +195,12 @@ function actionBtnStyle(tone: "soft" | "amber" | "rose" | "emerald" | "cyan" = "
   return {
     minWidth: 0,
     width: "100%",
-    padding: "8px 6px",
+    minHeight: 36,
+    padding: "9px 7px",
     fontSize: 11.5,
     fontWeight: 600,
     lineHeight: 1.2,
-    borderRadius: 9,
+    borderRadius: 10,
     background: armed ? "rgba(244,63,94,0.28)" : palette.bg,
     border: `1px solid ${armed ? C.rose : palette.border}`,
     color: armed ? "#ffffff" : palette.color,
@@ -485,7 +495,7 @@ function Content() {
             </PanelSectionRow>
             {hasLocalPlug && (
               <PanelSectionRow>
-                <Focusable flow-children="horizontal" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 5, width: "100%" }}>
+                <Focusable flow-children="horizontal" style={grid3Style}>
                   <DialogButton
                     disabled={busy}
                     style={actionBtnStyle("emerald")}
@@ -595,12 +605,12 @@ function Content() {
             </PanelSectionRow>
 
             <PanelSectionRow>
-              <div style={{ width: "100%" }}>
+              <div style={{ width: "100%", padding: "3px 0" }}>
                 <DialogButton
                   disabled={busy}
                   style={{
                     ...actionBtnStyle("soft"),
-                    marginBottom: showKeys ? 6 : 0,
+                    marginBottom: showKeys ? 10 : 0,
                   }}
                   onClick={() => setShowKeys((prev) => !prev)}
                 >
@@ -608,7 +618,7 @@ function Content() {
                 </DialogButton>
                 {showKeys && (
                   <>
-                    <Focusable flow-children="horizontal" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 5, width: "100%", marginBottom: 6 }}>
+                    <Focusable flow-children="horizontal" style={{ ...grid3Style, marginBottom: 8 }}>
                       <DialogButton
                         disabled={busy}
                         style={actionBtnStyle("soft")}
@@ -630,15 +640,8 @@ function Content() {
                       >
                         Space
                       </DialogButton>
-                      <DialogButton
-                        disabled={busy}
-                        style={actionBtnStyle("rose", armedKey === "key-altf4")}
-                        onClick={() => runDoubleTap("key-altf4", () => sendKey("alt_f4"), "Alt+F4 gönderildi.")}
-                      >
-                        {armedKey === "key-altf4" ? "Onayla" : "Alt+F4"}
-                      </DialogButton>
                     </Focusable>
-                    <Focusable flow-children="horizontal" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 5, width: "100%", marginBottom: 6 }}>
+                    <Focusable flow-children="horizontal" style={{ ...grid3Style, marginBottom: 8 }}>
                       <DialogButton
                         disabled={busy}
                         style={actionBtnStyle("soft")}
@@ -658,8 +661,10 @@ function Content() {
                         style={actionBtnStyle("soft")}
                         onClick={() => runAction(() => sendKey("alt_enter"), "Kısayol", "Alt+Enter gönderildi.")}
                       >
-                        Alt+Ent
+                        Alt+Enter
                       </DialogButton>
+                    </Focusable>
+                    <Focusable flow-children="horizontal" style={{ ...grid3Style, marginBottom: 8 }}>
                       <DialogButton
                         disabled={busy}
                         style={actionBtnStyle("cyan")}
@@ -667,8 +672,6 @@ function Content() {
                       >
                         HDR
                       </DialogButton>
-                    </Focusable>
-                    <Focusable flow-children="horizontal" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 5, width: "100%" }}>
                       <DialogButton
                         disabled={busy}
                         style={actionBtnStyle("soft")}
@@ -676,6 +679,15 @@ function Content() {
                       >
                         F5
                       </DialogButton>
+                      <DialogButton
+                        disabled={busy}
+                        style={actionBtnStyle("rose", armedKey === "key-altf4")}
+                        onClick={() => runDoubleTap("key-altf4", () => sendKey("alt_f4"), "Alt+F4 gönderildi.")}
+                      >
+                        {armedKey === "key-altf4" ? "Onayla" : "Alt+F4"}
+                      </DialogButton>
+                    </Focusable>
+                    <Focusable flow-children="horizontal" style={grid3Style}>
                       <DialogButton
                         disabled={busy}
                         style={actionBtnStyle("soft")}
@@ -822,8 +834,8 @@ function Content() {
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "space-between",
-                        gap: 8,
-                        padding: "6px 8px 6px 10px",
+                        gap: 10,
+                        padding: "8px 10px 8px 12px",
                         background: C.surface,
                         border: `1px solid ${C.border}`,
                         borderRadius: 10,
@@ -851,9 +863,9 @@ function Content() {
                       <DialogButton
                         disabled={busy}
                         style={{
-                          minWidth: armed ? 58 : 30,
-                          width: armed ? 58 : 30,
-                          height: 28,
+                          minWidth: armed ? 60 : 34,
+                          width: armed ? 60 : 34,
+                          height: 32,
                           padding: 0,
                           borderRadius: 8,
                           display: "flex",
@@ -907,7 +919,7 @@ function Content() {
             </PanelSectionRow>
             {hasAnyPlug && (
               <PanelSectionRow>
-                <Focusable flow-children="horizontal" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 5, width: "100%" }}>
+                <Focusable flow-children="horizontal" style={grid3Style}>
                   <DialogButton
                     disabled={busy}
                     style={actionBtnStyle("emerald")}
@@ -945,7 +957,7 @@ function Content() {
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
-                    padding: "6px 8px 6px 10px",
+                    padding: "8px 10px 8px 12px",
                     background: C.surface,
                     border: `1px solid ${C.border}`,
                     borderRadius: 10,
@@ -967,9 +979,9 @@ function Content() {
                   <DialogButton
                     disabled={busy}
                     style={{
-                      minWidth: 30,
-                      width: 30,
-                      height: 28,
+                      minWidth: 34,
+                      width: 34,
+                      height: 32,
                       padding: 0,
                       borderRadius: 8,
                       display: "flex",

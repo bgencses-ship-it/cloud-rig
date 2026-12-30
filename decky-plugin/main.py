@@ -20,7 +20,7 @@ from typing import Any
 
 import decky
 
-PLUGIN_VERSION = "1.6.3"
+PLUGIN_VERSION = "1.6.4"
 
 
 def _ssl_context() -> ssl.SSLContext:
