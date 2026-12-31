@@ -1253,11 +1253,66 @@ function renderSavesGamesList(games) {
   }
 }
 
+let lastSaveSuggestions = [];
+
+function renderSaveSuggestions(suggestions) {
+  lastSaveSuggestions = Array.isArray(suggestions) ? suggestions : [];
+  const box = $('savesSuggestionsBox');
+  const list = $('savesSuggestionsList');
+  const addAllBtn = $('addAllSuggestionsBtn');
+  list.innerHTML = '';
+  if (lastSaveSuggestions.length === 0) {
+    box.classList.add('hidden');
+    addAllBtn.classList.add('hidden');
+    return;
+  }
+  box.classList.remove('hidden');
+  addAllBtn.classList.toggle('hidden', lastSaveSuggestions.length < 2);
+  for (const s of lastSaveSuggestions) {
+    const row = document.createElement('div');
+    row.className = 'app-row';
+    row.style.borderColor = 'rgba(16,185,129,0.35)';
+    row.style.background = 'rgba(16,185,129,0.06)';
+    const info = document.createElement('div');
+    info.style.minWidth = '0';
+    info.style.flex = '1';
+    info.innerHTML = `
+      <div class="app-name">${s.name}</div>
+      <div class="muted" style="font-size:0.71rem;color:var(--emerald);">${s.reason}</div>
+      <div class="muted" style="font-size:0.68rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">PC: ${s.pcPath}</div>
+      <div class="muted" style="font-size:0.68rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Deck: ${s.deckPath}</div>
+    `;
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'btn-emerald';
+    addBtn.style.minHeight = '32px';
+    addBtn.style.padding = '0 10px';
+    addBtn.style.fontSize = '0.78rem';
+    addBtn.style.flexShrink = '0';
+    addBtn.textContent = '+ Ekle';
+    addBtn.addEventListener('click', async () => {
+      addBtn.disabled = true;
+      try {
+        await apiPost('/api/saves', { name: s.name, pcPath: s.pcPath, deckPath: s.deckPath, autoSync: true });
+        showToast(`${s.name} otomatik eşlendi!`);
+        await loadSavesModal();
+      } catch (err) {
+        addBtn.disabled = false;
+        showToast(err.message);
+      }
+    });
+    row.appendChild(info);
+    row.appendChild(addBtn);
+    list.appendChild(row);
+  }
+}
+
 async function loadSavesModal({ scanPc = false } = {}) {
   try {
     const res = await fetch('/api/saves', { headers: authHeaders() });
     const data = await res.json();
     if (res.ok && data.ok) {
+      renderSaveSuggestions(data.suggestions || []);
       renderSavesGamesList(data.games || []);
       const deckSel = $('saveDeckScanSelect');
       deckSel.innerHTML = '<option value="">Deck Save Klasörünü Seç (Otomatik Tarama)...</option>';
@@ -1298,6 +1353,23 @@ $('closeSavesModalBtn').addEventListener('click', () => $('savesModal').classLis
 $('scanSavesBtn').addEventListener('click', async () => {
   await loadSavesModal({ scanPc: true });
   showToast('PC ve Deck kayıt klasörleri tarandı.');
+});
+$('addAllSuggestionsBtn').addEventListener('click', async () => {
+  const btn = $('addAllSuggestionsBtn');
+  btn.disabled = true;
+  let added = 0;
+  try {
+    for (const s of [...lastSaveSuggestions]) {
+      await apiPost('/api/saves', { name: s.name, pcPath: s.pcPath, deckPath: s.deckPath, autoSync: true });
+      added += 1;
+    }
+    showToast(`${added} oyun otomatik eşlendi!`);
+    await loadSavesModal();
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
 });
 $('savePcScanSelect').addEventListener('change', (e) => {
   if (!e.target.value) return;

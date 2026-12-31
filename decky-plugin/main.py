@@ -22,7 +22,7 @@ from typing import Any
 
 import decky
 
-PLUGIN_VERSION = "1.8.0"
+PLUGIN_VERSION = "1.8.1"
 
 
 def _ssl_context() -> ssl.SSLContext:
@@ -758,8 +758,13 @@ class Plugin:
                     ("My Games", os.path.join(drive_c, "users", "steamuser", "Documents", "My Games")),
                     ("Documents", os.path.join(drive_c, "users", "steamuser", "Documents")),
                     ("Saved Games", os.path.join(drive_c, "users", "steamuser", "Saved Games")),
+                    ("Goldberg", os.path.join(drive_c, "users", "steamuser", "AppData", "Roaming", "Goldberg SteamEmu Saves")),
+                    ("GSE", os.path.join(drive_c, "users", "steamuser", "AppData", "Roaming", "GSE Saves")),
                     ("Roaming", os.path.join(drive_c, "users", "steamuser", "AppData", "Roaming")),
                     ("Local", os.path.join(drive_c, "users", "steamuser", "AppData", "Local")),
+                    ("RUNE", os.path.join(drive_c, "users", "Public", "Documents", "Steam", "RUNE")),
+                    ("EMPRESS", os.path.join(drive_c, "users", "Public", "Documents", "Steam", "EMPRESS")),
+                    ("OnlineFix", os.path.join(drive_c, "users", "Public", "Documents", "OnlineFix")),
                     ("PublicDocs", os.path.join(drive_c, "users", "Public", "Documents")),
                 ]
                 for src_lbl, root_dir in sub_roots:
@@ -785,6 +790,7 @@ class Plugin:
                             continue
                         candidates.append({
                             "label": f"{gname} → {entry} ({src_lbl})",
+                            "folderName": entry,
                             "path": full,
                             "gameName": gname if appid in by_appid else entry,
                             "appid": appid,

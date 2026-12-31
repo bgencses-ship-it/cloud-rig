@@ -12,7 +12,24 @@ const MAX_TOTAL_BYTES = 100 * 1024 * 1024; // 100 MB
 const MAX_BACKUPS_PER_GAME = 5;
 const SKIP_NAME_RE = /^\.|^thumbs\.db$|\.tmp$|\.bak$/i;
 
-const NOISY_DIR_RE = /^(microsoft|google|mozilla|adobe|nvidia|packages|temp|cache|programs|node|python|windows|discord|spotify|apple|intel|amd|electron|npm|steam|pip|crashdumps|d3dscache|fontconfig|squirrel|updater|common files|internet explorer|windowsapps|programdata)$/i;
+const NOISY_DIR_RE = /^(microsoft|google|mozilla|adobe|nvidia|packages|temp|cache|programs|node|python|windows|discord|spotify|apple|intel|amd|electron|npm|steam|pip|crashdumps|d3dscache|fontconfig|squirrel|updater|common files|internet explorer|windowsapps|programdata|antigravity|ankerlauncher|net\.ankergames\.launcher|tequila|vodka-continued|cursor|vscode|docker|github|cloudflare|tailscale|apollo|sunshine|moonlight|obs-studio|parsec|razer|logitech|asus|msi|corsair|steelseries|realtek|gigabyte|overwolf|geforce|nv_cache|shadercache|unrealengine|unity|godot)$/i;
+
+function normSlug(str) {
+  return String(str || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+
+function normWords(str) {
+  return String(str || '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3);
+}
+
+function baseFolderName(p) {
+  const clean = String(p || '').replace(/[\\/]+$/, '');
+  const parts = clean.split(/[\\/]/);
+  return parts[parts.length - 1] || '';
+}
 
 function slugifyId(name) {
   const slug = String(name || '')
@@ -410,9 +427,9 @@ export function createSaveManager({ configPath, isMock = false, getRunningProces
   function scanPcSaveCandidates() {
     if (isMock || process.platform !== 'win32') {
       return [
-        { label: "Marvel's Spider-Man 2", path: "C:\\Users\\Safak\\Documents\\Marvel's Spider-Man 2", mtimeMs: Date.now() - 3600000, source: 'Documents' },
-        { label: 'Goldberg / 1817070', path: 'C:\\Users\\Safak\\AppData\\Roaming\\Goldberg SteamEmu Saves\\1817070', mtimeMs: Date.now() - 7200000, source: 'Goldberg' },
-        { label: 'RUNE / 2515020', path: 'C:\\Users\\Public\\Documents\\Steam\\RUNE\\2515020', mtimeMs: Date.now() - 86400000, source: 'RUNE' }
+        { label: "Marvel's Spider-Man 2", folderName: "Marvel's Spider-Man 2", path: "C:\\Users\\Safak\\Documents\\Marvel's Spider-Man 2", mtimeMs: Date.now() - 3600000, source: 'Documents' },
+        { label: 'Goldberg / 1817070', folderName: '1817070', path: 'C:\\Users\\Safak\\AppData\\Roaming\\Goldberg SteamEmu Saves\\1817070', mtimeMs: Date.now() - 7200000, source: 'Goldberg' },
+        { label: 'RUNE / 2515020', folderName: '2515020', path: 'C:\\Users\\Public\\Documents\\Steam\\RUNE\\2515020', mtimeMs: Date.now() - 86400000, source: 'RUNE' }
       ];
     }
 
@@ -453,6 +470,7 @@ export function createSaveManager({ configPath, isMock = false, getRunningProces
           const st = fs.statSync(full);
           candidates.push({
             label: `${entry.name} (${r.source})`,
+            folderName: entry.name,
             path: full,
             mtimeMs: Math.round(st.mtimeMs),
             source: r.source
@@ -467,6 +485,82 @@ export function createSaveManager({ configPath, isMock = false, getRunningProces
     return candidates.slice(0, 40);
   }
 
+  function suggestMatches() {
+    const deckCandidates = state.deckInventory?.candidates || [];
+    if (deckCandidates.length === 0) return [];
+    const pcCandidates = scanPcSaveCandidates();
+    const mappedPc = new Set(state.games.map((g) => String(g.pcPath || '').toLowerCase()));
+    const mappedDeck = new Set(state.games.map((g) => String(g.deckPath || '').toLowerCase()));
+
+    const pairs = [];
+    for (const pc of pcCandidates) {
+      if (!pc?.path || mappedPc.has(pc.path.toLowerCase())) continue;
+      const pcLeaf = String(pc.folderName || baseFolderName(pc.path));
+      const pcLeafLower = pcLeaf.toLowerCase();
+      const pcSlug = normSlug(pcLeaf);
+      const pcWords = new Set(normWords(pcLeaf));
+
+      for (const dk of deckCandidates) {
+        if (!dk?.path || mappedDeck.has(dk.path.toLowerCase())) continue;
+        const dkLeaf = String(dk.folderName || baseFolderName(dk.path));
+        const dkLeafLower = dkLeaf.toLowerCase();
+        const dkSlug = normSlug(dkLeaf);
+        const dkGameName = String(dk.gameName || '').trim();
+        const dkGameSlug = normSlug(dkGameName);
+        const dkWords = new Set([...normWords(dkLeaf), ...normWords(dkGameName)]);
+
+        let score = 0;
+        let reason = '';
+        if (pcLeafLower && pcLeafLower === dkLeafLower && pcLeafLower.length >= 3) {
+          score = 100;
+          reason = 'Birebir klasör eşleşmesi';
+        } else if ((pcSlug.length >= 4 && pcSlug === dkSlug) || (pcSlug.length >= 4 && pcSlug === dkGameSlug)) {
+          score = 88;
+          reason = 'Oyun adı eşleşmesi';
+        } else {
+          let shared = 0;
+          for (const w of pcWords) {
+            if (dkWords.has(w)) shared += 1;
+          }
+          const contains =
+            (pcSlug.length >= 6 && dkSlug.length >= 6 && (pcSlug.includes(dkSlug) || dkSlug.includes(pcSlug))) ||
+            (pcSlug.length >= 6 && dkGameSlug.length >= 6 && (pcSlug.includes(dkGameSlug) || dkGameSlug.includes(pcSlug)));
+          if (shared >= 2 || contains) {
+            score = 72;
+            reason = 'İsim benzerliği';
+          }
+        }
+
+        if (score >= 70) {
+          const displayName = dkGameName && !/^app \d+$/i.test(dkGameName) ? dkGameName : pcLeaf;
+          pairs.push({
+            name: displayName,
+            pcPath: pc.path,
+            deckPath: dk.path,
+            reason,
+            score,
+            pcMtimeMs: pc.mtimeMs || 0,
+            deckMtimeMs: dk.mtimeMs || 0
+          });
+        }
+      }
+    }
+
+    pairs.sort((a, b) => (b.score - a.score) || (Math.max(b.pcMtimeMs, b.deckMtimeMs) - Math.max(a.pcMtimeMs, a.deckMtimeMs)));
+    const usedPc = new Set();
+    const usedDeck = new Set();
+    const out = [];
+    for (const p of pairs) {
+      const pk = p.pcPath.toLowerCase();
+      const dk = p.deckPath.toLowerCase();
+      if (usedPc.has(pk) || usedDeck.has(dk)) continue;
+      usedPc.add(pk);
+      usedDeck.add(dk);
+      out.push(p);
+    }
+    return out;
+  }
+
   return {
     listGames,
     upsertGame,
@@ -478,6 +572,7 @@ export function createSaveManager({ configPath, isMock = false, getRunningProces
     restoreBackup,
     downloadSaveZip,
     uploadSaveZip,
-    scanPcSaveCandidates
+    scanPcSaveCandidates,
+    suggestMatches
   };
 }

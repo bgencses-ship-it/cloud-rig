@@ -612,6 +612,7 @@ export async function createApp(options = {}) {
           return sendJson(res, 200, {
             ok: true,
             games: saveManager.listGames(),
+            suggestions: saveManager.suggestMatches(),
             deckInventory: saveManager.getDeckInventory()
           });
         }
