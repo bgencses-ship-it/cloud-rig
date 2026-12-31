@@ -13,6 +13,10 @@ const MAX_BACKUPS_PER_GAME = 5;
 const SKIP_NAME_RE = /^\.|^thumbs\.db$|\.tmp$|\.bak$/i;
 
 const NOISY_DIR_RE = /^(microsoft|google|mozilla|adobe|nvidia|packages|temp|cache|programs|node|python|windows|discord|spotify|apple|intel|amd|electron|npm|steam|pip|crashdumps|d3dscache|fontconfig|squirrel|updater|common files|internet explorer|windowsapps|programdata|antigravity|ankerlauncher|net\.ankergames\.launcher|tequila|vodka-continued|cursor|vscode|docker|github|cloudflare|tailscale|apollo|sunshine|moonlight|obs-studio|parsec|razer|logitech|asus|msi|corsair|steelseries|realtek|gigabyte|overwolf|geforce|nv_cache|shadercache|unrealengine|unity|godot|my music|my pictures|my videos|powershell|windowspowershell|custom office templates|iisexpress|visual studio.*|zoom|fax|scanned documents|feedbackhub|downloads|onenote notebooks|desktop)$/i;
+const NOISY_SAVE_SUBSTR_RE = /(patch\s*downloader|bootstrapper|tr[\s_-]*yama|türkçe[\s_-]*yama|turkce[\s_-]*yama|mod[\s_-]*manager|crash[\s_-]*report|telemetry|shadercache|shader[\s_-]*cache|^logs?$|^cache$)/i;
+const SAVE_FILE_EXT_RE = /\.(sav|save|slot|dat|bin|json|xml|cfg|ini|prof|profile|sii|sl2|sl3|esv|vdf|usr|db|sav\d+|auto|manual|s\d+)$/i;
+const SAVE_SUBDIR_RE = /^(remote|saves?|savegames?|profiles?|players\d*|slot\d*|userdata|storage|\d{5,})$/i;
+const EMULATOR_SOURCES = new Set(['Goldberg', 'GSE', 'RUNE', 'EMPRESS', 'OnlineFix']);
 
 function normSlug(str) {
   return String(str || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
@@ -198,6 +202,46 @@ async function unzipBufferToDir(zipBuffer, targetDir) {
     try { fs.unlinkSync(tmpZip); } catch {}
     try { fs.rmSync(stageDir, { recursive: true, force: true }); } catch {}
   }
+}
+
+function inspectSaveDirQuick(dirPath, maxDepth = 3, maxFiles = 250) {
+  let fileCount = 0;
+  let totalBytes = 0;
+  let newestMtimeMs = 0;
+  let hasSaveLike = false;
+
+  const walk = (dir, depth) => {
+    if (fileCount >= maxFiles || depth > maxDepth) return;
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (fileCount >= maxFiles) break;
+      if (SKIP_NAME_RE.test(entry.name) || entry.isSymbolicLink()) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (SAVE_SUBDIR_RE.test(entry.name)) hasSaveLike = true;
+        walk(full, depth + 1);
+      } else if (entry.isFile()) {
+        try {
+          const st = fs.statSync(full);
+          fileCount += 1;
+          totalBytes += st.size;
+          const m = Math.round(st.mtimeMs);
+          if (m > newestMtimeMs) newestMtimeMs = m;
+          if (!hasSaveLike && SAVE_FILE_EXT_RE.test(entry.name)) hasSaveLike = true;
+        } catch {
+          // ignore unreadable file
+        }
+      }
+    }
+  };
+
+  walk(dirPath, 0);
+  return { fileCount, totalBytes, newestMtimeMs, hasSaveLike };
 }
 
 export function createSaveManager({ configPath, isMock = false, getRunningProcesses } = {}) {
@@ -431,9 +475,9 @@ export function createSaveManager({ configPath, isMock = false, getRunningProces
   function scanPcSaveCandidates() {
     if (isMock || process.platform !== 'win32') {
       return [
-        { label: "Marvel's Spider-Man 2", folderName: "Marvel's Spider-Man 2", path: "C:\\Users\\Safak\\Documents\\Marvel's Spider-Man 2", mtimeMs: Date.now() - 3600000, source: 'Documents' },
-        { label: 'Goldberg / 1817070', folderName: '1817070', path: 'C:\\Users\\Safak\\AppData\\Roaming\\Goldberg SteamEmu Saves\\1817070', mtimeMs: Date.now() - 7200000, source: 'Goldberg' },
-        { label: 'RUNE / 2515020', folderName: '2515020', path: 'C:\\Users\\Public\\Documents\\Steam\\RUNE\\2515020', mtimeMs: Date.now() - 86400000, source: 'RUNE' }
+        { label: "Marvel's Spider-Man 2 (Belgeler)", folderName: "Marvel's Spider-Man 2", gameName: "Marvel's Spider-Man 2", path: "C:\\Users\\Safak\\Documents\\Marvel's Spider-Man 2", mtimeMs: Date.now() - 3600000, fileCount: 4, totalBytes: 2457600, source: 'Documents' },
+        { label: 'Goldberg / 1817070', folderName: '1817070', path: 'C:\\Users\\Safak\\AppData\\Roaming\\Goldberg SteamEmu Saves\\1817070', mtimeMs: Date.now() - 7200000, fileCount: 6, totalBytes: 512000, source: 'Goldberg' },
+        { label: 'RUNE / 2515020', folderName: '2515020', path: 'C:\\Users\\Public\\Documents\\Steam\\RUNE\\2515020', mtimeMs: Date.now() - 86400000, fileCount: 3, totalBytes: 128000, source: 'RUNE' }
       ];
     }
 
@@ -469,7 +513,7 @@ export function createSaveManager({ configPath, isMock = false, getRunningProces
       for (const entry of entries) {
         if (!entry.isDirectory()) continue;
         const lowerName = entry.name.toLowerCase();
-        if (entry.name.startsWith('.') || NOISY_DIR_RE.test(entry.name)) continue;
+        if (entry.name.startsWith('.') || NOISY_DIR_RE.test(entry.name) || NOISY_SAVE_SUBSTR_RE.test(entry.name)) continue;
         if ((r.source === 'Belgeler' || r.source === 'OneDrive Belgeler') && lowerName === 'my games') continue;
         if ((r.source === 'Goldberg' || r.source === 'GSE') && lowerName === 'settings') continue;
         const full = path.join(r.dir, entry.name);
@@ -477,15 +521,20 @@ export function createSaveManager({ configPath, isMock = false, getRunningProces
         if (seen.has(key)) continue;
         seen.add(key);
         try {
-          if (fs.readdirSync(full).length === 0) continue;
+          const info = inspectSaveDirQuick(full);
+          if (info.fileCount === 0) continue;
+          if (!EMULATOR_SOURCES.has(r.source) && !info.hasSaveLike) continue;
           const st = fs.statSync(full);
+          const effectiveMtime = info.newestMtimeMs || Math.round(st.mtimeMs);
           const cachedName = state.appNameCache?.[entry.name] || '';
           candidates.push({
-            label: cachedName ? `${cachedName} (${r.source} · ${entry.name})` : `${entry.name} (${r.source})`,
+            label: cachedName ? `${cachedName} (${r.source})` : `${entry.name} (${r.source})`,
             folderName: entry.name,
             gameName: cachedName || undefined,
             path: full,
-            mtimeMs: Math.round(st.mtimeMs),
+            mtimeMs: effectiveMtime,
+            fileCount: info.fileCount,
+            totalBytes: info.totalBytes,
             source: r.source
           });
         } catch {

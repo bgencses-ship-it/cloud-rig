@@ -383,6 +383,7 @@
           <button id="closeSavesModalBtn" class="btn-top" type="button">Kapat</button>
         </div>
       </div>
+      <div id="savesDeckBanner" class="muted" style="font-size:0.76rem;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);"></div>
       <div id="savesSuggestionsBox" class="seg-block hidden">
         <div class="seg-head">
           <span class="seg-label" style="color:var(--emerald);">Otomatik Bulunan Eşleşmeler</span>
@@ -394,18 +395,23 @@
       <div id="savesGamesList" class="app-list"></div>
       <div class="divider"></div>
       <div class="seg-block">
-        <span class="seg-label">Yeni Oyun Eşle</span>
-        <input id="saveGameNameInput" class="field" type="text" placeholder="Oyun adı (ör. Spider-Man 2)">
+        <span class="seg-label">Hızlı Eşle (1 kez seç, gerisi otomatik)</span>
         <select id="savePcScanSelect" class="field">
-          <option value="">PC Save Klasörünü Tara / Seç...</option>
+          <option value="">PC'deki oyun kaydını seç...</option>
         </select>
-        <input id="savePcPathInput" class="field" type="text" placeholder="PC klasör yolu (C:\Users\Safak\...)">
         <select id="saveDeckScanSelect" class="field">
-          <option value="">Deck Save Klasörünü Seç (Otomatik Tarama)...</option>
+          <option value="">Steam Deck'teki oyun kaydını seç...</option>
         </select>
-        <input id="saveDeckPathInput" class="field" type="text" placeholder="Deck klasör yolu (/home/deck/.local/share/Steam/...)">
-        <input id="saveProcNameInput" class="field" type="text" placeholder="Oyun .exe adı (opsiyonel kilit, ör. Spider-Man2.exe)">
-        <button id="addSaveGameBtn" class="btn-cyan" type="button">Oyunu Eşle &amp; Kaydet</button>
+        <details id="savesAdvancedBox" style="margin-top:4px;">
+          <summary class="muted" style="cursor:pointer;font-size:0.78rem;padding:4px 0;">Gelişmiş / Manuel Klasör Yolu</summary>
+          <div class="app-list" style="margin-top:6px;">
+            <input id="saveGameNameInput" class="field" type="text" placeholder="Oyun adı (ör. Spider-Man 2)">
+            <input id="savePcPathInput" class="field" type="text" placeholder="PC klasör yolu (C:\Users\Safak\...)">
+            <input id="saveDeckPathInput" class="field" type="text" placeholder="Deck klasör yolu (/home/deck/.local/share/Steam/...)">
+            <input id="saveProcNameInput" class="field" type="text" placeholder="Oyun .exe adı (opsiyonel kilit, ör. Spider-Man2.exe)">
+          </div>
+        </details>
+        <button id="addSaveGameBtn" class="btn-cyan" type="button">Oyunu Eşle</button>
       </div>
     </div>
   </div>

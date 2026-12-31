@@ -1204,7 +1204,7 @@ function renderSavesGamesList(games) {
   const list = $('savesGamesList');
   list.innerHTML = '';
   if (!games || games.length === 0) {
-    list.innerHTML = '<div class="muted" style="text-align:center;padding:12px;">Henüz eşlenmiş oyun yok. Aşağıdan PC ve Deck klasörlerini seçip eşleyebilirsin.</div>';
+    list.innerHTML = '<div class="muted" style="text-align:center;padding:12px;">Henüz eşlenmiş oyun yok. Yukarıdan otomatik eşleşmelere tıkla veya aşağıdan PC ve Deck kaydını seç.</div>';
     return;
   }
   for (const g of games) {
@@ -1224,14 +1224,15 @@ function renderSavesGamesList(games) {
     top.style.justifyContent = 'space-between';
     top.style.alignItems = 'center';
     top.style.gap = '8px';
-    top.innerHTML = `
-      <div style="min-width:0;flex:1;">
-        <div class="app-name">${g.name}</div>
-        <div class="muted tabular" style="font-size:0.74rem;">${pcInfo} • ${syncInfo}</div>
-        <div class="muted" style="font-size:0.7rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">PC: ${g.pcPath || '--'}</div>
-        <div class="muted" style="font-size:0.7rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Deck: ${g.deckPath || 'Atanmadı'}</div>
-      </div>
+    const infoDiv = document.createElement('div');
+    infoDiv.style.minWidth = '0';
+    infoDiv.style.flex = '1';
+    infoDiv.title = `PC: ${g.pcPath || '--'}\nDeck: ${g.deckPath || 'Atanmadı'}`;
+    infoDiv.innerHTML = `
+      <div class="app-name">${g.name}</div>
+      <div class="muted tabular" style="font-size:0.74rem;">${pcInfo} • ${syncInfo}</div>
     `;
+    top.appendChild(infoDiv);
 
     const actions = document.createElement('div');
     actions.style.display = 'flex';
@@ -1330,11 +1331,10 @@ function renderSaveSuggestions(suggestions) {
     const info = document.createElement('div');
     info.style.minWidth = '0';
     info.style.flex = '1';
+    info.title = `PC: ${s.pcPath || '--'}\nDeck: ${s.deckPath || '--'}`;
     info.innerHTML = `
       <div class="app-name">${s.name}</div>
       <div class="muted" style="font-size:0.71rem;color:var(--emerald);">${s.reason}</div>
-      <div class="muted" style="font-size:0.68rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">PC: ${s.pcPath}</div>
-      <div class="muted" style="font-size:0.68rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Deck: ${s.deckPath}</div>
     `;
     const addBtn = document.createElement('button');
     addBtn.type = 'button';
@@ -1343,7 +1343,7 @@ function renderSaveSuggestions(suggestions) {
     addBtn.style.padding = '0 10px';
     addBtn.style.fontSize = '0.78rem';
     addBtn.style.flexShrink = '0';
-    addBtn.textContent = '+ Ekle';
+    addBtn.textContent = '+ Eşle';
     addBtn.addEventListener('click', async () => {
       addBtn.disabled = true;
       try {
@@ -1369,8 +1369,23 @@ async function loadSavesModal({ scanPc = false } = {}) {
       renderSaveSuggestions(data.suggestions || []);
       renderSavesGamesList(data.games || []);
       const deckSel = $('saveDeckScanSelect');
-      deckSel.innerHTML = '<option value="">Deck Save Klasörünü Seç (Otomatik Tarama)...</option>';
+      deckSel.innerHTML = '<option value="">Steam Deck\'teki oyun kaydını seç...</option>';
       const inv = data.deckInventory || {};
+      const deckBanner = $('savesDeckBanner');
+      if (deckBanner) {
+        const deckCount = (inv.candidates || []).length;
+        if (deckCount > 0) {
+          deckBanner.textContent = `Steam Deck bağlı • ${deckCount} kayıt klasörü hazır (Son: ${fmtSaveTime(inv.updatedAt)})`;
+          deckBanner.style.color = 'var(--muted)';
+          deckBanner.style.borderColor = 'rgba(255,255,255,0.08)';
+          deckBanner.style.background = 'rgba(255,255,255,0.04)';
+        } else {
+          deckBanner.textContent = "Steam Deck henüz kayıt listesini göndermedi. Deck'te Cloud Rig eklentisini açıp 1 kez 'Save Eşitle'ye bas — oyunlar otomatik eşleşecek.";
+          deckBanner.style.color = '#fbbf24';
+          deckBanner.style.borderColor = 'rgba(245,158,11,0.35)';
+          deckBanner.style.background = 'rgba(245,158,11,0.08)';
+        }
+      }
       for (const c of (inv.candidates || [])) {
         const opt = document.createElement('option');
         opt.value = c.path;
@@ -1384,12 +1399,13 @@ async function loadSavesModal({ scanPc = false } = {}) {
       const sd = await sr.json();
       if (sr.ok && sd.ok) {
         const pcSel = $('savePcScanSelect');
-        pcSel.innerHTML = '<option value="">PC Save Klasörünü Seç...</option>';
+        pcSel.innerHTML = '<option value="">PC\'deki oyun kaydını seç...</option>';
         for (const c of (sd.candidates || [])) {
           const opt = document.createElement('option');
           opt.value = c.path;
+          opt.dataset.gameName = c.gameName || '';
           opt.dataset.label = c.label || '';
-          opt.textContent = c.label || c.path;
+          opt.textContent = `${c.label || c.path} — ${c.fileCount || 0} dosya · ${fmtSaveBytes(c.totalBytes || 0)} · ${fmtSaveTime(c.mtimeMs)}`;
           pcSel.appendChild(opt);
         }
       }
@@ -1425,26 +1441,48 @@ $('addAllSuggestionsBtn').addEventListener('click', async () => {
     btn.disabled = false;
   }
 });
+let saveGameNameAutoFilled = false;
+$('saveGameNameInput').addEventListener('input', () => {
+  saveGameNameAutoFilled = false;
+});
 $('savePcScanSelect').addEventListener('change', (e) => {
   if (!e.target.value) return;
   $('savePcPathInput').value = e.target.value;
-  if (!$('saveGameNameInput').value.trim()) {
-    const lbl = e.target.selectedOptions[0]?.dataset?.label || '';
-    $('saveGameNameInput').value = lbl.replace(/\s*\([^)]*\)\s*$/, '').trim();
+  if (!$('saveGameNameInput').value.trim() || saveGameNameAutoFilled) {
+    const opt = e.target.selectedOptions[0];
+    const derived = (opt?.dataset?.gameName || (opt?.dataset?.label || '').replace(/\s*\([^)]*\)\s*$/, '')).trim();
+    if (derived) {
+      $('saveGameNameInput').value = derived;
+      saveGameNameAutoFilled = true;
+    }
   }
 });
 $('saveDeckScanSelect').addEventListener('change', (e) => {
   if (!e.target.value) return;
   $('saveDeckPathInput').value = e.target.value;
-  if (!$('saveGameNameInput').value.trim()) {
-    const gn = e.target.selectedOptions[0]?.dataset?.gameName || '';
-    if (gn) $('saveGameNameInput').value = gn;
+  if (!$('saveGameNameInput').value.trim() || saveGameNameAutoFilled) {
+    const gn = (e.target.selectedOptions[0]?.dataset?.gameName || '').trim();
+    if (gn) {
+      $('saveGameNameInput').value = gn;
+      saveGameNameAutoFilled = true;
+    }
   }
 });
 $('addSaveGameBtn').addEventListener('click', async () => {
   try {
+    let gameName = $('saveGameNameInput').value.trim();
+    if (!gameName) {
+      const pcOpt = $('savePcScanSelect').selectedOptions[0];
+      const dkOpt = $('saveDeckScanSelect').selectedOptions[0];
+      gameName = (
+        pcOpt?.dataset?.gameName ||
+        (pcOpt?.dataset?.label || '').replace(/\s*\([^)]*\)\s*$/, '') ||
+        dkOpt?.dataset?.gameName ||
+        ''
+      ).trim();
+    }
     const res = await apiPost('/api/saves', {
-      name: $('saveGameNameInput').value.trim(),
+      name: gameName,
       pcPath: $('savePcPathInput').value.trim(),
       deckPath: $('saveDeckPathInput').value.trim(),
       processName: $('saveProcNameInput').value.trim(),
@@ -1454,6 +1492,9 @@ $('addSaveGameBtn').addEventListener('click', async () => {
     $('savePcPathInput').value = '';
     $('saveDeckPathInput').value = '';
     $('saveProcNameInput').value = '';
+    $('savePcScanSelect').value = '';
+    $('saveDeckScanSelect').value = '';
+    saveGameNameAutoFilled = false;
     showToast(`${res.game.name} eşlendi!`);
     await loadSavesModal();
   } catch (err) {
