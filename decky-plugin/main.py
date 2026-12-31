@@ -20,7 +20,7 @@ from typing import Any
 
 import decky
 
-PLUGIN_VERSION = "1.7.0"
+PLUGIN_VERSION = "1.7.1"
 
 
 def _ssl_context() -> ssl.SSLContext:
@@ -181,6 +181,8 @@ class Plugin:
     last_ping_ms: float | None = None
     last_loss_pct: int = 0
     last_ping_ts: float = 0.0
+    last_snap: dict[str, Any] | None = None
+    overlay_miss_count: int = 0
 
     def _settings_path(self) -> str:
         return os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "settings.json")
@@ -395,10 +397,17 @@ class Plugin:
             if level == 1:
                 return (
                     header
-                    + "horizontal\n"
-                    + "hud_no_margin\n"
+                    + "position=top-left\n"
+                    + "background_alpha=0.0\n"
+                    + "text_outline=1\n"
+                    + "text_outline_thickness=2\n"
+                    + "font_size=22\n"
+                    + "width=170\n"
                     + "fps=0\n"
                     + "frametime=0\n"
+                    + "frame_timing=0\n"
+                    + "cpu_stats=0\n"
+                    + "gpu_stats=0\n"
                     + "no_small_font\n"
                     + "custom_text=PC Cevrimdisi\n"
                 )
@@ -438,10 +447,17 @@ class Plugin:
             fps_txt = f"PC {game_fps} FPS" if game_fps else "PC -- FPS"
             return (
                 header
-                + "horizontal\n"
-                + "hud_no_margin\n"
+                + "position=top-left\n"
+                + "background_alpha=0.0\n"
+                + "text_outline=1\n"
+                + "text_outline_thickness=2\n"
+                + "font_size=22\n"
+                + "width=150\n"
                 + "fps=0\n"
                 + "frametime=0\n"
+                + "frame_timing=0\n"
+                + "cpu_stats=0\n"
+                + "gpu_stats=0\n"
                 + "no_small_font\n"
                 + f"custom_text={fps_txt}\n"
             )
@@ -516,10 +532,16 @@ class Plugin:
         try:
             source, data = self._authed_request_sync("/api/state", method="GET", timeout=1.8)
             snap = data.get("snapshot") or {}
+            self.last_snap = snap
+            self.overlay_miss_count = 0
             if source == "Tailscale" and self.settings.get("tailscaleIp"):
                 host_ip = str(self.settings.get("tailscaleIp")).strip()
         except Exception:
-            snap = None
+            self.overlay_miss_count += 1
+            if self.overlay_miss_count < 3 and self.last_snap is not None:
+                snap = self.last_snap
+            else:
+                snap = None
         ping_ms, loss_pct = self._measure_pc_ping_sync(host_ip) if self.overlay_level >= 2 else (None, 0)
         cfg_text = self._render_mango_config(self.overlay_level, snap, ping_ms, loss_pct)
         self._write_mango_config_sync(cfg_text)
