@@ -22,7 +22,7 @@ from typing import Any
 
 import decky
 
-PLUGIN_VERSION = "1.8.1"
+PLUGIN_VERSION = "1.8.2"
 
 
 def _ssl_context() -> ssl.SSLContext:
@@ -179,6 +179,7 @@ SAVE_SKIP_RE = re.compile(r"^\.|^thumbs\.db$|\.tmp$|\.bak$", re.IGNORECASE)
 SAVE_NOISY_DIRS = {
     "microsoft", "nvidia", "intel", "amd", "temp", "cache", "steam",
     "dxvk_state_cache", "crashdumps", "packages", "windows", "internet explorer",
+    "my music", "my pictures", "my videos", "powershell", "windowspowershell",
 }
 
 
@@ -756,16 +757,14 @@ class Plugin:
                 gname = by_appid.get(appid, f"App {appid}")
                 sub_roots = [
                     ("My Games", os.path.join(drive_c, "users", "steamuser", "Documents", "My Games")),
-                    ("Documents", os.path.join(drive_c, "users", "steamuser", "Documents")),
+                    ("Belgeler", os.path.join(drive_c, "users", "steamuser", "Documents")),
                     ("Saved Games", os.path.join(drive_c, "users", "steamuser", "Saved Games")),
                     ("Goldberg", os.path.join(drive_c, "users", "steamuser", "AppData", "Roaming", "Goldberg SteamEmu Saves")),
                     ("GSE", os.path.join(drive_c, "users", "steamuser", "AppData", "Roaming", "GSE Saves")),
-                    ("Roaming", os.path.join(drive_c, "users", "steamuser", "AppData", "Roaming")),
-                    ("Local", os.path.join(drive_c, "users", "steamuser", "AppData", "Local")),
+                    ("EMPRESS", os.path.join(drive_c, "users", "steamuser", "AppData", "Roaming", "EMPRESS")),
                     ("RUNE", os.path.join(drive_c, "users", "Public", "Documents", "Steam", "RUNE")),
                     ("EMPRESS", os.path.join(drive_c, "users", "Public", "Documents", "Steam", "EMPRESS")),
                     ("OnlineFix", os.path.join(drive_c, "users", "Public", "Documents", "OnlineFix")),
-                    ("PublicDocs", os.path.join(drive_c, "users", "Public", "Documents")),
                 ]
                 for src_lbl, root_dir in sub_roots:
                     if not os.path.isdir(root_dir):
@@ -777,7 +776,7 @@ class Plugin:
                     for entry in entries:
                         if entry.startswith(".") or entry.lower() in SAVE_NOISY_DIRS:
                             continue
-                        if src_lbl == "Documents" and entry.lower() == "my games":
+                        if src_lbl == "Belgeler" and entry.lower() == "my games":
                             continue
                         full = os.path.join(root_dir, entry)
                         if not os.path.isdir(full):

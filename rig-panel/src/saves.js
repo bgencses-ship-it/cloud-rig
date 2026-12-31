@@ -12,7 +12,7 @@ const MAX_TOTAL_BYTES = 100 * 1024 * 1024; // 100 MB
 const MAX_BACKUPS_PER_GAME = 5;
 const SKIP_NAME_RE = /^\.|^thumbs\.db$|\.tmp$|\.bak$/i;
 
-const NOISY_DIR_RE = /^(microsoft|google|mozilla|adobe|nvidia|packages|temp|cache|programs|node|python|windows|discord|spotify|apple|intel|amd|electron|npm|steam|pip|crashdumps|d3dscache|fontconfig|squirrel|updater|common files|internet explorer|windowsapps|programdata|antigravity|ankerlauncher|net\.ankergames\.launcher|tequila|vodka-continued|cursor|vscode|docker|github|cloudflare|tailscale|apollo|sunshine|moonlight|obs-studio|parsec|razer|logitech|asus|msi|corsair|steelseries|realtek|gigabyte|overwolf|geforce|nv_cache|shadercache|unrealengine|unity|godot)$/i;
+const NOISY_DIR_RE = /^(microsoft|google|mozilla|adobe|nvidia|packages|temp|cache|programs|node|python|windows|discord|spotify|apple|intel|amd|electron|npm|steam|pip|crashdumps|d3dscache|fontconfig|squirrel|updater|common files|internet explorer|windowsapps|programdata|antigravity|ankerlauncher|net\.ankergames\.launcher|tequila|vodka-continued|cursor|vscode|docker|github|cloudflare|tailscale|apollo|sunshine|moonlight|obs-studio|parsec|razer|logitech|asus|msi|corsair|steelseries|realtek|gigabyte|overwolf|geforce|nv_cache|shadercache|unrealengine|unity|godot|my music|my pictures|my videos|powershell|windowspowershell|custom office templates|iisexpress|visual studio.*|zoom|fax|scanned documents|feedbackhub|downloads|onenote notebooks|desktop)$/i;
 
 function normSlug(str) {
   return String(str || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
@@ -435,16 +435,15 @@ export function createSaveManager({ configPath, isMock = false, getRunningProces
 
     const userDir = findUserProfileDir();
     const roots = [
-      { dir: path.join(userDir, 'Documents', 'My Games'), source: 'My Games', depth: 1 },
-      { dir: path.join(userDir, 'Documents'), source: 'Documents', depth: 1 },
-      { dir: path.join(userDir, 'Saved Games'), source: 'Saved Games', depth: 1 },
-      { dir: path.join(userDir, 'AppData', 'Roaming', 'Goldberg SteamEmu Saves'), source: 'Goldberg', depth: 1 },
-      { dir: path.join(userDir, 'AppData', 'Roaming', 'GSE Saves'), source: 'GSE', depth: 1 },
-      { dir: path.join(userDir, 'AppData', 'Roaming'), source: 'Roaming', depth: 1 },
-      { dir: path.join(userDir, 'AppData', 'Local'), source: 'Local', depth: 1 },
-      { dir: 'C:\\Users\\Public\\Documents\\Steam\\RUNE', source: 'RUNE', depth: 1 },
-      { dir: 'C:\\Users\\Public\\Documents\\Steam\\EMPRESS', source: 'EMPRESS', depth: 1 },
-      { dir: 'C:\\Users\\Public\\Documents\\OnlineFix', source: 'OnlineFix', depth: 1 }
+      { dir: path.join(userDir, 'Documents', 'My Games'), source: 'My Games' },
+      { dir: path.join(userDir, 'Documents'), source: 'Belgeler' },
+      { dir: path.join(userDir, 'Saved Games'), source: 'Kaydedilen Oyunlar' },
+      { dir: path.join(userDir, 'AppData', 'Roaming', 'Goldberg SteamEmu Saves'), source: 'Goldberg' },
+      { dir: path.join(userDir, 'AppData', 'Roaming', 'GSE Saves'), source: 'GSE' },
+      { dir: path.join(userDir, 'AppData', 'Roaming', 'EMPRESS'), source: 'EMPRESS' },
+      { dir: 'C:\\Users\\Public\\Documents\\Steam\\RUNE', source: 'RUNE' },
+      { dir: 'C:\\Users\\Public\\Documents\\Steam\\EMPRESS', source: 'EMPRESS' },
+      { dir: 'C:\\Users\\Public\\Documents\\OnlineFix', source: 'OnlineFix' }
     ];
 
     const seen = new Set();
@@ -461,12 +460,13 @@ export function createSaveManager({ configPath, isMock = false, getRunningProces
       for (const entry of entries) {
         if (!entry.isDirectory()) continue;
         if (entry.name.startsWith('.') || NOISY_DIR_RE.test(entry.name)) continue;
-        if (r.source === 'Documents' && entry.name.toLowerCase() === 'my games') continue;
+        if (r.source === 'Belgeler' && entry.name.toLowerCase() === 'my games') continue;
         const full = path.join(r.dir, entry.name);
         const key = full.toLowerCase();
         if (seen.has(key)) continue;
         seen.add(key);
         try {
+          if (fs.readdirSync(full).length === 0) continue;
           const st = fs.statSync(full);
           candidates.push({
             label: `${entry.name} (${r.source})`,

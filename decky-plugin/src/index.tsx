@@ -11,7 +11,7 @@ import { callable, definePlugin, toaster } from "@decky/api";
 import { CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { FaCloud, FaPowerOff, FaRedo, FaShieldAlt, FaSyncAlt, FaTimes } from "react-icons/fa";
 
-const PLUGIN_VERSION = "1.8.1";
+const PLUGIN_VERSION = "1.8.2";
 
 interface SaveConflict {
   gameId: string;
