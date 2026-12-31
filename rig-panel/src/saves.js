@@ -208,7 +208,8 @@ export function createSaveManager({ configPath, isMock = false, getRunningProces
 
   let state = {
     games: [],
-    deckInventory: { updatedAt: null, games: [], candidates: [] }
+    deckInventory: { updatedAt: null, games: [], candidates: [] },
+    appNameCache: {}
   };
 
   if (savesPath && fs.existsSync(savesPath)) {
@@ -220,6 +221,9 @@ export function createSaveManager({ configPath, isMock = false, getRunningProces
       }
       if (parsed && parsed.deckInventory) {
         state.deckInventory = parsed.deckInventory;
+      }
+      if (parsed && parsed.appNameCache && typeof parsed.appNameCache === 'object') {
+        state.appNameCache = parsed.appNameCache;
       }
     } catch {
       // start fresh on corrupt file
@@ -437,7 +441,12 @@ export function createSaveManager({ configPath, isMock = false, getRunningProces
     const roots = [
       { dir: path.join(userDir, 'Documents', 'My Games'), source: 'My Games' },
       { dir: path.join(userDir, 'Documents'), source: 'Belgeler' },
+      { dir: path.join(userDir, 'OneDrive', 'Documents', 'My Games'), source: 'OneDrive My Games' },
+      { dir: path.join(userDir, 'OneDrive', 'Documents'), source: 'OneDrive Belgeler' },
+      { dir: path.join(userDir, 'OneDrive', 'Belgeler', 'My Games'), source: 'OneDrive My Games' },
+      { dir: path.join(userDir, 'OneDrive', 'Belgeler'), source: 'OneDrive Belgeler' },
       { dir: path.join(userDir, 'Saved Games'), source: 'Kaydedilen Oyunlar' },
+      { dir: path.join(userDir, 'AppData', 'Local', 'Activision'), source: 'Activision' },
       { dir: path.join(userDir, 'AppData', 'Roaming', 'Goldberg SteamEmu Saves'), source: 'Goldberg' },
       { dir: path.join(userDir, 'AppData', 'Roaming', 'GSE Saves'), source: 'GSE' },
       { dir: path.join(userDir, 'AppData', 'Roaming', 'EMPRESS'), source: 'EMPRESS' },
@@ -459,8 +468,10 @@ export function createSaveManager({ configPath, isMock = false, getRunningProces
       }
       for (const entry of entries) {
         if (!entry.isDirectory()) continue;
+        const lowerName = entry.name.toLowerCase();
         if (entry.name.startsWith('.') || NOISY_DIR_RE.test(entry.name)) continue;
-        if (r.source === 'Belgeler' && entry.name.toLowerCase() === 'my games') continue;
+        if ((r.source === 'Belgeler' || r.source === 'OneDrive Belgeler') && lowerName === 'my games') continue;
+        if ((r.source === 'Goldberg' || r.source === 'GSE') && lowerName === 'settings') continue;
         const full = path.join(r.dir, entry.name);
         const key = full.toLowerCase();
         if (seen.has(key)) continue;
@@ -468,9 +479,11 @@ export function createSaveManager({ configPath, isMock = false, getRunningProces
         try {
           if (fs.readdirSync(full).length === 0) continue;
           const st = fs.statSync(full);
+          const cachedName = state.appNameCache?.[entry.name] || '';
           candidates.push({
-            label: `${entry.name} (${r.source})`,
+            label: cachedName ? `${cachedName} (${r.source} · ${entry.name})` : `${entry.name} (${r.source})`,
             folderName: entry.name,
+            gameName: cachedName || undefined,
             path: full,
             mtimeMs: Math.round(st.mtimeMs),
             source: r.source
@@ -485,6 +498,46 @@ export function createSaveManager({ configPath, isMock = false, getRunningProces
     return candidates.slice(0, 40);
   }
 
+  async function resolveSteamAppName(appId) {
+    try {
+      const res = await fetch(`https://store.steampowered.com/api/appdetails?appids=${encodeURIComponent(appId)}&filters=basic`, {
+        signal: AbortSignal.timeout(3000)
+      });
+      if (!res.ok) return '';
+      const data = await res.json();
+      const entry = data?.[appId];
+      if (entry?.success && entry?.data?.name) {
+        return String(entry.data.name).trim();
+      }
+    } catch {
+      // ignore network/timeout errors
+    }
+    return '';
+  }
+
+  async function scanPcSaveCandidatesWithNames() {
+    const candidates = scanPcSaveCandidates();
+    if (isMock) return candidates;
+    const unknownIds = [...new Set(
+      candidates
+        .map((c) => String(c.folderName || ''))
+        .filter((name) => /^\d{4,8}$/.test(name) && !state.appNameCache?.[name])
+    )];
+    if (unknownIds.length === 0) return candidates;
+
+    const resolved = await Promise.all(unknownIds.map(async (id) => [id, await resolveSteamAppName(id)]));
+    let updated = false;
+    for (const [id, name] of resolved) {
+      if (name) {
+        state.appNameCache[id] = name;
+        updated = true;
+      }
+    }
+    if (!updated) return candidates;
+    persist();
+    return scanPcSaveCandidates();
+  }
+
   function suggestMatches() {
     const deckCandidates = state.deckInventory?.candidates || [];
     if (deckCandidates.length === 0) return [];
@@ -496,9 +549,10 @@ export function createSaveManager({ configPath, isMock = false, getRunningProces
     for (const pc of pcCandidates) {
       if (!pc?.path || mappedPc.has(pc.path.toLowerCase())) continue;
       const pcLeaf = String(pc.folderName || baseFolderName(pc.path));
+      const pcMatchName = String(pc.gameName || pcLeaf);
       const pcLeafLower = pcLeaf.toLowerCase();
-      const pcSlug = normSlug(pcLeaf);
-      const pcWords = new Set(normWords(pcLeaf));
+      const pcSlug = normSlug(pcMatchName);
+      const pcWords = new Set([...normWords(pcLeaf), ...normWords(pc.gameName || '')]);
 
       for (const dk of deckCandidates) {
         if (!dk?.path || mappedDeck.has(dk.path.toLowerCase())) continue;
@@ -532,7 +586,7 @@ export function createSaveManager({ configPath, isMock = false, getRunningProces
         }
 
         if (score >= 70) {
-          const displayName = dkGameName && !/^app \d+$/i.test(dkGameName) ? dkGameName : pcLeaf;
+          const displayName = dkGameName && !/^app \d+$/i.test(dkGameName) ? dkGameName : (pc.gameName || pcLeaf);
           pairs.push({
             name: displayName,
             pcPath: pc.path,
@@ -573,6 +627,7 @@ export function createSaveManager({ configPath, isMock = false, getRunningProces
     downloadSaveZip,
     uploadSaveZip,
     scanPcSaveCandidates,
+    scanPcSaveCandidatesWithNames,
     suggestMatches
   };
 }

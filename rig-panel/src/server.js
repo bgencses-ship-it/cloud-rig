@@ -674,7 +674,8 @@ export async function createApp(options = {}) {
         }
 
         if (method === 'GET' && pathname === '/api/saves/scan-pc') {
-          return sendJson(res, 200, { ok: true, candidates: saveManager.scanPcSaveCandidates() });
+          const candidates = await saveManager.scanPcSaveCandidatesWithNames();
+          return sendJson(res, 200, { ok: true, candidates });
         }
 
         if (method === 'POST' && pathname === '/api/saves/deck-inventory') {
