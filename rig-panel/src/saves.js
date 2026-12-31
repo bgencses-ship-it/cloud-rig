@@ -1,0 +1,483 @@
+import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+
+const MAX_FILES = 2000;
+const MAX_TOTAL_BYTES = 100 * 1024 * 1024; // 100 MB
+const MAX_BACKUPS_PER_GAME = 5;
+const SKIP_NAME_RE = /^\.|^thumbs\.db$|\.tmp$|\.bak$/i;
+
+const NOISY_DIR_RE = /^(microsoft|google|mozilla|adobe|nvidia|packages|temp|cache|programs|node|python|windows|discord|spotify|apple|intel|amd|electron|npm|steam|pip|crashdumps|d3dscache|fontconfig|squirrel|updater|common files|internet explorer|windowsapps|programdata)$/i;
+
+function slugifyId(name) {
+  const slug = String(name || '')
+    .toLowerCase()
+    .replace(/[çğıöşü]/g, (ch) => ({ ç: 'c', ğ: 'g', ı: 'i', ö: 'o', ş: 's', ü: 'u' }[ch] || ch))
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return slug || `game-${Date.now()}`;
+}
+
+function formatBackupStamp(nowMs = Date.now()) {
+  const d = new Date(nowMs);
+  const pad = (n, w = 2) => String(n).padStart(w, '0');
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}-${pad(d.getMilliseconds(), 3)}`;
+}
+
+function findUserProfileDir() {
+  if (process.platform !== 'win32') return os.homedir();
+  const usersRoot = 'C:\\Users';
+  try {
+    const skip = new Set(['public', 'default', 'default user', 'all users']);
+    const dirs = fs.readdirSync(usersRoot, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && !skip.has(d.name.toLowerCase()))
+      .map((d) => d.name);
+    dirs.sort((a, b) => (a.toLowerCase() === 'safak' ? -1 : b.toLowerCase() === 'safak' ? 1 : 0));
+    if (dirs.length > 0) return path.join(usersRoot, dirs[0]);
+  } catch {
+    // fallback
+  }
+  return process.env.USERPROFILE || os.homedir();
+}
+
+/**
+ * Deterministic cross-platform directory hash & metadata (must match decky-plugin/main.py).
+ */
+export function computeDirMeta(dirPath) {
+  if (!dirPath || !fs.existsSync(dirPath)) {
+    return { exists: false, hash: null, newestMtimeMs: 0, totalBytes: 0, fileCount: 0 };
+  }
+  let stat;
+  try {
+    stat = fs.statSync(dirPath);
+  } catch {
+    return { exists: false, hash: null, newestMtimeMs: 0, totalBytes: 0, fileCount: 0 };
+  }
+  if (!stat.isDirectory()) {
+    return { exists: false, hash: null, newestMtimeMs: 0, totalBytes: 0, fileCount: 0 };
+  }
+
+  const files = [];
+  let totalBytes = 0;
+
+  function walk(curDir) {
+    if (files.length >= MAX_FILES) return;
+    let entries = [];
+    try {
+      entries = fs.readdirSync(curDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (files.length >= MAX_FILES) break;
+      if (SKIP_NAME_RE.test(entry.name)) continue;
+      if (entry.isSymbolicLink()) continue;
+      const full = path.join(curDir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.isFile()) {
+        try {
+          const st = fs.statSync(full);
+          if (totalBytes + st.size > MAX_TOTAL_BYTES) continue;
+          const rel = path.relative(dirPath, full).split(path.sep).join('/');
+          files.push({ full, rel, size: st.size, mtimeMs: st.mtimeMs });
+          totalBytes += st.size;
+        } catch {
+          // ignore unreadable file
+        }
+      }
+    }
+  }
+
+  walk(dirPath);
+
+  if (files.length === 0) {
+    return { exists: true, hash: null, newestMtimeMs: 0, totalBytes: 0, fileCount: 0 };
+  }
+
+  files.sort((a, b) => {
+    const al = a.rel.toLowerCase();
+    const bl = b.rel.toLowerCase();
+    return al < bl ? -1 : al > bl ? 1 : 0;
+  });
+
+  const hasher = crypto.createHash('sha256');
+  let newestMtimeMs = 0;
+  for (const f of files) {
+    if (f.mtimeMs > newestMtimeMs) newestMtimeMs = f.mtimeMs;
+    hasher.update(Buffer.from(`${f.rel.toLowerCase()}\0${f.size}\0`, 'utf8'));
+    hasher.update(fs.readFileSync(f.full));
+  }
+
+  return {
+    exists: true,
+    hash: hasher.digest('hex'),
+    newestMtimeMs: Math.round(newestMtimeMs),
+    totalBytes,
+    fileCount: files.length
+  };
+}
+
+async function zipDirToBuffer(dirPath) {
+  const tmpZip = path.join(os.tmpdir(), `cloudrig-save-${Date.now()}-${Math.random().toString(36).slice(2)}.zip`);
+  try {
+    if (process.platform === 'win32') {
+      const escapedSrc = `${dirPath.replace(/'/g, "''")}\\*`;
+      const escapedZip = tmpZip.replace(/'/g, "''");
+      await execFileAsync('powershell.exe', [
+        '-NoProfile',
+        '-Command',
+        `Compress-Archive -Path '${escapedSrc}' -DestinationPath '${escapedZip}' -Force`
+      ], { timeout: 30000 });
+    } else {
+      await execFileAsync('zip', ['-qr', tmpZip, '.'], { cwd: dirPath, timeout: 30000 });
+    }
+    return fs.readFileSync(tmpZip);
+  } finally {
+    try { fs.unlinkSync(tmpZip); } catch {}
+  }
+}
+
+async function unzipBufferToDir(zipBuffer, targetDir) {
+  const stamp = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const tmpZip = path.join(os.tmpdir(), `cloudrig-in-${stamp}.zip`);
+  const stageDir = path.join(os.tmpdir(), `cloudrig-stage-${stamp}`);
+  try {
+    fs.writeFileSync(tmpZip, zipBuffer);
+    fs.mkdirSync(stageDir, { recursive: true });
+    if (process.platform === 'win32') {
+      await execFileAsync('powershell.exe', [
+        '-NoProfile',
+        '-Command',
+        `Expand-Archive -Path '${tmpZip.replace(/'/g, "''")}' -DestinationPath '${stageDir.replace(/'/g, "''")}' -Force`
+      ], { timeout: 30000 });
+    } else {
+      await execFileAsync('unzip', ['-qo', tmpZip, '-d', stageDir], { timeout: 30000 });
+    }
+
+    // Verify no symlink escapes inside staging
+    const verifyClean = (dir) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.isSymbolicLink()) throw new Error('Güvenlik: ZIP içinde sembolik bağ yasaktır.');
+        if (entry.isDirectory()) verifyClean(path.join(dir, entry.name));
+      }
+    };
+    verifyClean(stageDir);
+
+    fs.mkdirSync(targetDir, { recursive: true });
+    for (const entry of fs.readdirSync(targetDir)) {
+      fs.rmSync(path.join(targetDir, entry), { recursive: true, force: true });
+    }
+    for (const entry of fs.readdirSync(stageDir)) {
+      fs.cpSync(path.join(stageDir, entry), path.join(targetDir, entry), { recursive: true });
+    }
+  } finally {
+    try { fs.unlinkSync(tmpZip); } catch {}
+    try { fs.rmSync(stageDir, { recursive: true, force: true }); } catch {}
+  }
+}
+
+export function createSaveManager({ configPath, isMock = false, getRunningProcesses } = {}) {
+  const savesPath = configPath ? path.join(path.dirname(configPath), 'saves.json') : null;
+  const backupRoot = isMock
+    ? path.join(os.tmpdir(), 'cloudrig-mock-save-backups')
+    : path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'CloudRig', 'SaveBackups');
+
+  let state = {
+    games: [],
+    deckInventory: { updatedAt: null, games: [], candidates: [] }
+  };
+
+  if (savesPath && fs.existsSync(savesPath)) {
+    try {
+      const raw = fs.readFileSync(savesPath, 'utf8').replace(/^\uFEFF/, '');
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.games)) {
+        state.games = parsed.games;
+      }
+      if (parsed && parsed.deckInventory) {
+        state.deckInventory = parsed.deckInventory;
+      }
+    } catch {
+      // start fresh on corrupt file
+    }
+  }
+
+  function persist() {
+    if (!savesPath) return;
+    fs.mkdirSync(path.dirname(savesPath), { recursive: true });
+    const tmp = `${savesPath}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf8');
+    fs.renameSync(tmp, savesPath);
+  }
+
+  function findGame(id) {
+    const g = state.games.find((item) => item.id === id);
+    if (!g) {
+      throw Object.assign(new Error(`Oyun bulunamadı: ${id}`), { status: 404 });
+    }
+    return g;
+  }
+
+  function isGameRunningOnPc(game) {
+    const procName = String(game?.processName || '').trim().toLowerCase().replace(/\.exe$/i, '');
+    if (!procName) return false;
+    const running = getRunningProcesses?.() || [];
+    return running.some((p) => String(p.name || '').toLowerCase().replace(/\.exe$/i, '') === procName);
+  }
+
+  function listBackups(gameId) {
+    const dir = path.join(backupRoot, gameId);
+    if (!fs.existsSync(dir)) return [];
+    const items = [];
+    for (const name of fs.readdirSync(dir)) {
+      if (!name.endsWith('.zip')) continue;
+      try {
+        const st = fs.statSync(path.join(dir, name));
+        items.push({ name, sizeBytes: st.size, mtimeMs: Math.round(st.mtimeMs) });
+      } catch {
+        // ignore
+      }
+    }
+    items.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    return items;
+  }
+
+  async function createBackup(gameId, pcPath) {
+    const meta = computeDirMeta(pcPath);
+    if (!meta.exists || meta.fileCount === 0) return null;
+    const dir = path.join(backupRoot, gameId);
+    fs.mkdirSync(dir, { recursive: true });
+    const buf = await zipDirToBuffer(pcPath);
+    const name = `${formatBackupStamp()}.zip`;
+    fs.writeFileSync(path.join(dir, name), buf);
+    const all = listBackups(gameId);
+    for (const old of all.slice(MAX_BACKUPS_PER_GAME)) {
+      try { fs.unlinkSync(path.join(dir, old.name)); } catch {}
+    }
+    return name;
+  }
+
+  async function restoreBackup(gameId, backupName) {
+    const game = findGame(gameId);
+    if (!/^[a-zA-Z0-9._-]+\.zip$/.test(String(backupName || ''))) {
+      throw new Error('Geçersiz yedek dosya adı.');
+    }
+    if (isGameRunningOnPc(game)) {
+      throw Object.assign(new Error('Oyun şu an PC\'de açık, kapatınca geri yükleyin.'), { status: 423 });
+    }
+    const backupFile = path.join(backupRoot, gameId, backupName);
+    if (!fs.existsSync(backupFile)) {
+      throw Object.assign(new Error('Yedek dosyası bulunamadı.'), { status: 404 });
+    }
+    const buf = fs.readFileSync(backupFile);
+    await createBackup(gameId, game.pcPath);
+    await unzipBufferToDir(buf, game.pcPath);
+    game.lastSyncHash = null;
+    game.lastSyncAt = Date.now();
+    game.lastSyncDirection = 'restore';
+    persist();
+    return { ok: true, game, pcMeta: computeDirMeta(game.pcPath), message: `${game.name} yedeği (${backupName}) geri yüklendi.` };
+  }
+
+  function listGames() {
+    return state.games.map((g) => ({
+      ...g,
+      pcMeta: computeDirMeta(g.pcPath),
+      backupCount: listBackups(g.id).length
+    }));
+  }
+
+  function upsertGame({ id, name, pcPath, deckPath, processName, autoSync } = {}) {
+    const cleanName = String(name || '').trim();
+    const cleanPc = String(pcPath || '').trim();
+    const cleanDeck = String(deckPath || '').trim();
+    if (!cleanName) throw new Error('Oyun adı boş olamaz.');
+    if (!cleanPc) throw new Error('PC kayıt klasörü boş olamaz.');
+
+    let existing = id ? state.games.find((g) => g.id === id) : null;
+    if (!existing) {
+      let candidateId = slugifyId(cleanName);
+      if (state.games.some((g) => g.id === candidateId)) {
+        candidateId = `${candidateId}-${Date.now().toString().slice(-4)}`;
+      }
+      existing = {
+        id: candidateId,
+        name: cleanName,
+        pcPath: cleanPc,
+        deckPath: cleanDeck,
+        processName: String(processName || '').trim(),
+        autoSync: autoSync !== false,
+        lastSyncHash: null,
+        lastSyncAt: null,
+        lastSyncDirection: null
+      };
+      state.games.push(existing);
+    } else {
+      existing.name = cleanName;
+      existing.pcPath = cleanPc;
+      if (deckPath !== undefined) existing.deckPath = cleanDeck;
+      if (processName !== undefined) existing.processName = String(processName || '').trim();
+      if (typeof autoSync === 'boolean') existing.autoSync = autoSync;
+    }
+    persist();
+    return {
+      ...existing,
+      pcMeta: computeDirMeta(existing.pcPath),
+      backupCount: listBackups(existing.id).length
+    };
+  }
+
+  function deleteGame(id) {
+    const before = state.games.length;
+    state.games = state.games.filter((g) => g.id !== id);
+    if (state.games.length === before) {
+      throw Object.assign(new Error('Oyun bulunamadı.'), { status: 404 });
+    }
+    persist();
+    return { ok: true, message: 'Oyun eşlemesi silindi (kayıt dosyalarına dokunulmadı).' };
+  }
+
+  function recordSync(id, { hash, direction, ts = Date.now() } = {}) {
+    const game = findGame(id);
+    if (hash !== undefined) game.lastSyncHash = hash;
+    if (direction) game.lastSyncDirection = direction;
+    game.lastSyncAt = ts;
+    persist();
+    return {
+      ...game,
+      pcMeta: computeDirMeta(game.pcPath),
+      backupCount: listBackups(game.id).length
+    };
+  }
+
+  function updateDeckInventory({ games, candidates } = {}) {
+    state.deckInventory = {
+      updatedAt: Date.now(),
+      games: Array.isArray(games) ? games.slice(0, 100) : [],
+      candidates: Array.isArray(candidates) ? candidates.slice(0, 100) : []
+    };
+    persist();
+    return state.deckInventory;
+  }
+
+  function getDeckInventory() {
+    return state.deckInventory;
+  }
+
+  async function downloadSaveZip(id) {
+    const game = findGame(id);
+    if (isGameRunningOnPc(game)) {
+      throw Object.assign(new Error('Oyun şu an PC\'de açık, kapatınca eşitlenecek.'), { status: 423 });
+    }
+    const meta = computeDirMeta(game.pcPath);
+    if (!meta.exists || meta.fileCount === 0) {
+      throw Object.assign(new Error('PC kayıt klasörü boş veya bulunamadı.'), { status: 404 });
+    }
+    const buffer = await zipDirToBuffer(game.pcPath);
+    return { buffer, meta, game };
+  }
+
+  async function uploadSaveZip(id, zipBuffer) {
+    const game = findGame(id);
+    if (!Buffer.isBuffer(zipBuffer) || zipBuffer.length === 0) {
+      throw new Error('Boş kayıt paketi.');
+    }
+    if (zipBuffer.length > MAX_TOTAL_BYTES) {
+      throw Object.assign(new Error('Kayıt paketi 100 MB sınırını aşıyor.'), { status: 413 });
+    }
+    if (isGameRunningOnPc(game)) {
+      throw Object.assign(new Error('Oyun şu an PC\'de açık, kapatınca eşitlenecek.'), { status: 423 });
+    }
+    await createBackup(game.id, game.pcPath);
+    await unzipBufferToDir(zipBuffer, game.pcPath);
+    const pcMeta = computeDirMeta(game.pcPath);
+    const updated = recordSync(game.id, { hash: pcMeta.hash, direction: 'deck_to_pc' });
+    return {
+      ok: true,
+      game: updated,
+      pcMeta,
+      message: `${game.name} kaydı Steam Deck'ten PC'ye eşitlendi.`
+    };
+  }
+
+  function scanPcSaveCandidates() {
+    if (isMock || process.platform !== 'win32') {
+      return [
+        { label: "Marvel's Spider-Man 2", path: "C:\\Users\\Safak\\Documents\\Marvel's Spider-Man 2", mtimeMs: Date.now() - 3600000, source: 'Documents' },
+        { label: 'Goldberg / 1817070', path: 'C:\\Users\\Safak\\AppData\\Roaming\\Goldberg SteamEmu Saves\\1817070', mtimeMs: Date.now() - 7200000, source: 'Goldberg' },
+        { label: 'RUNE / 2515020', path: 'C:\\Users\\Public\\Documents\\Steam\\RUNE\\2515020', mtimeMs: Date.now() - 86400000, source: 'RUNE' }
+      ];
+    }
+
+    const userDir = findUserProfileDir();
+    const roots = [
+      { dir: path.join(userDir, 'Documents', 'My Games'), source: 'My Games', depth: 1 },
+      { dir: path.join(userDir, 'Documents'), source: 'Documents', depth: 1 },
+      { dir: path.join(userDir, 'Saved Games'), source: 'Saved Games', depth: 1 },
+      { dir: path.join(userDir, 'AppData', 'Roaming', 'Goldberg SteamEmu Saves'), source: 'Goldberg', depth: 1 },
+      { dir: path.join(userDir, 'AppData', 'Roaming', 'GSE Saves'), source: 'GSE', depth: 1 },
+      { dir: path.join(userDir, 'AppData', 'Roaming'), source: 'Roaming', depth: 1 },
+      { dir: path.join(userDir, 'AppData', 'Local'), source: 'Local', depth: 1 },
+      { dir: 'C:\\Users\\Public\\Documents\\Steam\\RUNE', source: 'RUNE', depth: 1 },
+      { dir: 'C:\\Users\\Public\\Documents\\Steam\\EMPRESS', source: 'EMPRESS', depth: 1 },
+      { dir: 'C:\\Users\\Public\\Documents\\OnlineFix', source: 'OnlineFix', depth: 1 }
+    ];
+
+    const seen = new Set();
+    const candidates = [];
+
+    for (const r of roots) {
+      if (!fs.existsSync(r.dir)) continue;
+      let entries = [];
+      try {
+        entries = fs.readdirSync(r.dir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        if (entry.name.startsWith('.') || NOISY_DIR_RE.test(entry.name)) continue;
+        if (r.source === 'Documents' && entry.name.toLowerCase() === 'my games') continue;
+        const full = path.join(r.dir, entry.name);
+        const key = full.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        try {
+          const st = fs.statSync(full);
+          candidates.push({
+            label: `${entry.name} (${r.source})`,
+            path: full,
+            mtimeMs: Math.round(st.mtimeMs),
+            source: r.source
+          });
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    return candidates.slice(0, 40);
+  }
+
+  return {
+    listGames,
+    upsertGame,
+    deleteGame,
+    recordSync,
+    updateDeckInventory,
+    getDeckInventory,
+    listBackups,
+    restoreBackup,
+    downloadSaveZip,
+    uploadSaveZip,
+    scanPcSaveCandidates
+  };
+}

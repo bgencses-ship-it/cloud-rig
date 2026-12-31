@@ -786,6 +786,7 @@ document.addEventListener('keydown', (e) => {
     $('screenModal').classList.add('hidden');
     $('toolsModal').classList.add('hidden');
     $('statsModal').classList.add('hidden');
+    $('savesModal').classList.add('hidden');
     $('notifModal').classList.add('hidden');
     closeConfirm();
   }
@@ -1132,6 +1133,207 @@ $('openStatsBtn').addEventListener('click', async () => {
   }
 });
 $('closeStatsModalBtn').addEventListener('click', () => $('statsModal').classList.add('hidden'));
+
+// Cloud Saves Modal (PC <-> Steam Deck)
+function fmtSaveBytes(bytes) {
+  if (!bytes) return '0 B';
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function fmtSaveTime(ms) {
+  if (!ms) return '--';
+  return new Date(ms).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+function renderSavesGamesList(games) {
+  const list = $('savesGamesList');
+  list.innerHTML = '';
+  if (!games || games.length === 0) {
+    list.innerHTML = '<div class="muted" style="text-align:center;padding:12px;">Henüz eşlenmiş oyun yok. Aşağıdan PC ve Deck klasörlerini seçip eşleyebilirsin.</div>';
+    return;
+  }
+  for (const g of games) {
+    const card = document.createElement('div');
+    card.className = 'app-row';
+    card.style.flexDirection = 'column';
+    card.style.alignItems = 'stretch';
+    card.style.gap = '8px';
+
+    const pcInfo = g.pcMeta?.exists && g.pcMeta?.fileCount > 0
+      ? `PC: ${fmtSaveBytes(g.pcMeta.totalBytes)} · ${fmtSaveTime(g.pcMeta.newestMtimeMs)}`
+      : 'PC: Klasör boş / yok';
+    const syncInfo = g.lastSyncAt ? `Son: ${fmtSaveTime(g.lastSyncAt)}` : 'Henüz eşitlenmedi';
+
+    const top = document.createElement('div');
+    top.style.display = 'flex';
+    top.style.justifyContent = 'space-between';
+    top.style.alignItems = 'center';
+    top.style.gap = '8px';
+    top.innerHTML = `
+      <div style="min-width:0;flex:1;">
+        <div class="app-name">${g.name}</div>
+        <div class="muted tabular" style="font-size:0.74rem;">${pcInfo} • ${syncInfo}</div>
+        <div class="muted" style="font-size:0.7rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">PC: ${g.pcPath || '--'}</div>
+        <div class="muted" style="font-size:0.7rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Deck: ${g.deckPath || 'Atanmadı'}</div>
+      </div>
+    `;
+
+    const actions = document.createElement('div');
+    actions.style.display = 'flex';
+    actions.style.gap = '6px';
+    actions.style.flexShrink = '0';
+
+    const bkpBtn = document.createElement('button');
+    bkpBtn.type = 'button';
+    bkpBtn.className = 'btn-top';
+    bkpBtn.textContent = `Yedekler (${g.backupCount || 0})`;
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'btn-x';
+    delBtn.textContent = '✕';
+    delBtn.addEventListener('click', () => {
+      openConfirm(`${g.name} eşlemesini silmek istiyor musunuz? (Kayıt dosyaları silinmez)`, async () => {
+        const res = await apiPost(`/api/saves/${g.id}/delete`);
+        showToast(res.message);
+        await loadSavesModal();
+      });
+    });
+
+    actions.appendChild(bkpBtn);
+    actions.appendChild(delBtn);
+    top.appendChild(actions);
+    card.appendChild(top);
+
+    const bkpBox = document.createElement('div');
+    bkpBox.className = 'app-list hidden';
+    card.appendChild(bkpBox);
+
+    bkpBtn.addEventListener('click', async () => {
+      if (!bkpBox.classList.contains('hidden')) {
+        bkpBox.classList.add('hidden');
+        return;
+      }
+      bkpBox.innerHTML = '<div class="muted" style="font-size:0.75rem;">Yedekler yükleniyor...</div>';
+      bkpBox.classList.remove('hidden');
+      try {
+        const r = await fetch(`/api/saves/${g.id}/backups`, { headers: authHeaders() });
+        const d = await r.json();
+        const items = d.backups || [];
+        bkpBox.innerHTML = '';
+        if (items.length === 0) {
+          bkpBox.innerHTML = '<div class="muted" style="font-size:0.75rem;">Henüz yedek yok (üzerine yazıldığında otomatik oluşur).</div>';
+          return;
+        }
+        for (const b of items) {
+          const row = document.createElement('div');
+          row.className = 'seg-head';
+          row.innerHTML = `<span class="muted tabular" style="font-size:0.75rem;">${b.name} (${fmtSaveBytes(b.sizeBytes)})</span>`;
+          const rstBtn = document.createElement('button');
+          rstBtn.type = 'button';
+          rstBtn.className = 'btn-top';
+          rstBtn.textContent = 'Geri Yükle';
+          rstBtn.addEventListener('click', () => {
+            openConfirm(`${g.name} için ${b.name} yedeğini PC'ye geri yüklemek istiyor musunuz?`, async () => {
+              const rr = await apiPost(`/api/saves/${g.id}/restore`, { backupName: b.name });
+              showToast(rr.message);
+              await loadSavesModal();
+            });
+          });
+          row.appendChild(rstBtn);
+          bkpBox.appendChild(row);
+        }
+      } catch (err) {
+        bkpBox.innerHTML = `<div class="muted" style="font-size:0.75rem;">${err.message}</div>`;
+      }
+    });
+
+    list.appendChild(card);
+  }
+}
+
+async function loadSavesModal({ scanPc = false } = {}) {
+  try {
+    const res = await fetch('/api/saves', { headers: authHeaders() });
+    const data = await res.json();
+    if (res.ok && data.ok) {
+      renderSavesGamesList(data.games || []);
+      const deckSel = $('saveDeckScanSelect');
+      deckSel.innerHTML = '<option value="">Deck Save Klasörünü Seç (Otomatik Tarama)...</option>';
+      const inv = data.deckInventory || {};
+      for (const c of (inv.candidates || [])) {
+        const opt = document.createElement('option');
+        opt.value = c.path;
+        opt.dataset.gameName = c.gameName || '';
+        opt.textContent = c.label || c.path;
+        deckSel.appendChild(opt);
+      }
+    }
+    if (scanPc) {
+      const sr = await fetch('/api/saves/scan-pc', { headers: authHeaders() });
+      const sd = await sr.json();
+      if (sr.ok && sd.ok) {
+        const pcSel = $('savePcScanSelect');
+        pcSel.innerHTML = '<option value="">PC Save Klasörünü Seç...</option>';
+        for (const c of (sd.candidates || [])) {
+          const opt = document.createElement('option');
+          opt.value = c.path;
+          opt.dataset.label = c.label || '';
+          opt.textContent = c.label || c.path;
+          pcSel.appendChild(opt);
+        }
+      }
+    }
+  } catch (err) {
+    showToast(err.message || 'Kayıtlar yüklenemedi.');
+  }
+}
+
+$('openSavesBtn').addEventListener('click', () => {
+  $('savesModal').classList.remove('hidden');
+  loadSavesModal({ scanPc: true });
+});
+$('closeSavesModalBtn').addEventListener('click', () => $('savesModal').classList.add('hidden'));
+$('scanSavesBtn').addEventListener('click', async () => {
+  await loadSavesModal({ scanPc: true });
+  showToast('PC ve Deck kayıt klasörleri tarandı.');
+});
+$('savePcScanSelect').addEventListener('change', (e) => {
+  if (!e.target.value) return;
+  $('savePcPathInput').value = e.target.value;
+  if (!$('saveGameNameInput').value.trim()) {
+    const lbl = e.target.selectedOptions[0]?.dataset?.label || '';
+    $('saveGameNameInput').value = lbl.replace(/\s*\([^)]*\)\s*$/, '').trim();
+  }
+});
+$('saveDeckScanSelect').addEventListener('change', (e) => {
+  if (!e.target.value) return;
+  $('saveDeckPathInput').value = e.target.value;
+  if (!$('saveGameNameInput').value.trim()) {
+    const gn = e.target.selectedOptions[0]?.dataset?.gameName || '';
+    if (gn) $('saveGameNameInput').value = gn;
+  }
+});
+$('addSaveGameBtn').addEventListener('click', async () => {
+  try {
+    const res = await apiPost('/api/saves', {
+      name: $('saveGameNameInput').value.trim(),
+      pcPath: $('savePcPathInput').value.trim(),
+      deckPath: $('saveDeckPathInput').value.trim(),
+      processName: $('saveProcNameInput').value.trim(),
+      autoSync: true
+    });
+    $('saveGameNameInput').value = '';
+    $('savePcPathInput').value = '';
+    $('saveDeckPathInput').value = '';
+    $('saveProcNameInput').value = '';
+    showToast(`${res.game.name} eşlendi!`);
+    await loadSavesModal();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
 
 // Notifications Modal
 $('openNotifBtn').addEventListener('click', () => $('notifModal').classList.remove('hidden'));

@@ -8,6 +8,7 @@ import { loadConfig, saveConfig } from './config.js';
 import { createNotifier } from './notifier.js';
 import { createPlatformAdapter } from './platform.js';
 import { createProfileManager } from './profiles.js';
+import { createSaveManager } from './saves.js';
 import { createSmartPlugManager } from './smartplug.js';
 import { createStatsTracker } from './stats.js';
 import { createTelemetryCollector } from './telemetry.js';
@@ -59,6 +60,24 @@ function readJsonBody(req, maxBytes = 64 * 1024) {
         reject(Object.assign(new Error('Geçersiz JSON formatı.'), { status: 400 }));
       }
     });
+    req.on('error', reject);
+  });
+}
+
+function readRawBody(req, maxBytes = 100 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(Object.assign(new Error('Kayıt paketi 100 MB sınırını aşıyor.'), { status: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
 }
@@ -127,6 +146,11 @@ export async function createApp(options = {}) {
   const stats = createStatsTracker({ configPath, isMock });
   const telemetry = createTelemetryCollector(platform, {
     pollIntervalMs: options.pollIntervalMs || 2000
+  });
+  const saveManager = createSaveManager({
+    configPath,
+    isMock,
+    getRunningProcesses: () => telemetry.getLatest()?.processes || []
   });
 
   const watchdog = createWatchdog({
@@ -581,6 +605,80 @@ export async function createApp(options = {}) {
           }
           const result = await platform.selfUpdate(repo);
           watchdog.addLog('info', result.message);
+          return sendJson(res, 200, result);
+        }
+
+        if (method === 'GET' && pathname === '/api/saves') {
+          return sendJson(res, 200, {
+            ok: true,
+            games: saveManager.listGames(),
+            deckInventory: saveManager.getDeckInventory()
+          });
+        }
+
+        if (method === 'POST' && pathname === '/api/saves') {
+          const body = await readJsonBody(req);
+          const game = saveManager.upsertGame(body || {});
+          watchdog.addLog('info', `Bulut kayıt eşlemesi kaydedildi: ${game.name}`);
+          return sendJson(res, 200, { ok: true, game });
+        }
+
+        if (method === 'GET' && pathname === '/api/saves/scan-pc') {
+          return sendJson(res, 200, { ok: true, candidates: saveManager.scanPcSaveCandidates() });
+        }
+
+        if (method === 'POST' && pathname === '/api/saves/deck-inventory') {
+          const body = await readJsonBody(req, 512 * 1024);
+          const deckInventory = saveManager.updateDeckInventory(body || {});
+          return sendJson(res, 200, { ok: true, deckInventory });
+        }
+
+        const saveDelMatch = pathname.match(/^\/api\/saves\/([a-z0-9-]+)(?:\/delete)?$/);
+        if ((method === 'DELETE' && pathname.match(/^\/api\/saves\/([a-z0-9-]+)$/)) || (method === 'POST' && pathname.endsWith('/delete') && saveDelMatch)) {
+          const result = saveManager.deleteGame(saveDelMatch[1]);
+          watchdog.addLog('info', result.message);
+          return sendJson(res, 200, result);
+        }
+
+        const saveDlMatch = pathname.match(/^\/api\/saves\/([a-z0-9-]+)\/download$/);
+        if (method === 'GET' && saveDlMatch) {
+          const { buffer, meta } = await saveManager.downloadSaveZip(saveDlMatch[1]);
+          res.writeHead(200, {
+            'Content-Type': 'application/zip',
+            'Content-Length': String(buffer.length),
+            'X-Save-Hash': meta.hash || '',
+            'X-Save-Mtime': String(meta.newestMtimeMs || 0),
+            'Cache-Control': 'no-store'
+          });
+          res.end(buffer);
+          return;
+        }
+
+        const saveUpMatch = pathname.match(/^\/api\/saves\/([a-z0-9-]+)\/upload$/);
+        if (method === 'POST' && saveUpMatch) {
+          const zipBuf = await readRawBody(req, 100 * 1024 * 1024);
+          const result = await saveManager.uploadSaveZip(saveUpMatch[1], zipBuf);
+          watchdog.addLog('info', result.message);
+          return sendJson(res, 200, result);
+        }
+
+        const saveMarkMatch = pathname.match(/^\/api\/saves\/([a-z0-9-]+)\/mark-synced$/);
+        if (method === 'POST' && saveMarkMatch) {
+          const body = await readJsonBody(req);
+          const game = saveManager.recordSync(saveMarkMatch[1], body || {});
+          return sendJson(res, 200, { ok: true, game });
+        }
+
+        const saveBackupsMatch = pathname.match(/^\/api\/saves\/([a-z0-9-]+)\/backups$/);
+        if (method === 'GET' && saveBackupsMatch) {
+          return sendJson(res, 200, { ok: true, backups: saveManager.listBackups(saveBackupsMatch[1]) });
+        }
+
+        const saveRestoreMatch = pathname.match(/^\/api\/saves\/([a-z0-9-]+)\/restore$/);
+        if (method === 'POST' && saveRestoreMatch) {
+          const body = await readJsonBody(req);
+          const result = await saveManager.restoreBackup(saveRestoreMatch[1], body?.backupName);
+          watchdog.addLog('warn', result.message);
           return sendJson(res, 200, result);
         }
 

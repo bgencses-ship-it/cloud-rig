@@ -11,7 +11,26 @@ import { callable, definePlugin, toaster } from "@decky/api";
 import { CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { FaCloud, FaPowerOff, FaRedo, FaShieldAlt, FaSyncAlt, FaTimes } from "react-icons/fa";
 
-const PLUGIN_VERSION = "1.7.1";
+const PLUGIN_VERSION = "1.8.0";
+
+interface SaveConflict {
+  gameId: string;
+  name: string;
+  pcMtimeMs: number;
+  pcBytes: number;
+  deckMtimeMs: number;
+  deckBytes: number;
+  newerSide: "pc" | "deck";
+}
+
+interface SaveStatus {
+  ok: boolean;
+  gameCount: number;
+  conflicts: SaveConflict[];
+  pendingCount: number;
+  lastRunAt: number;
+  syncing: boolean;
+}
 
 interface RigSettings {
   lanIp: string;
@@ -133,6 +152,22 @@ const killProcess = callable<[pid: number], { ok: boolean; message?: string; err
 const smartPlugAction = callable<[action: string], { ok: boolean; message?: string; error?: string }>("smart_plug_action");
 const checkUpdate = callable<[], { ok: boolean; hasUpdate?: boolean; currentVersion?: string; latestVersion?: string; downloadUrl?: string; error?: string }>("check_update");
 const applyUpdate = callable<[downloadUrl: string], { ok: boolean; message?: string; error?: string }>("apply_update");
+const getSaveStatus = callable<[], SaveStatus>("get_save_status");
+const syncSavesNow = callable<[], { ok: boolean; pulled?: number; pushed?: number; conflicts?: number; message?: string }>("sync_saves_now");
+const resolveSaveConflict = callable<[gameId: string, choice: "pc" | "deck"], { ok: boolean; message?: string; error?: string }>("resolve_save_conflict");
+const notifyGameClosed = callable<[], { ok: boolean; pulled?: number; pushed?: number; conflicts?: number; message?: string }>("notify_game_closed");
+
+function fmtSaveStamp(ms: number): string {
+  if (!ms) return "--";
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getDate())}.${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function fmtSaveMb(bytes: number): string {
+  if (!bytes) return "0 KB";
+  return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
 
 function notify(title: string, body: string) {
   toaster.toast({ title, body });
@@ -241,6 +276,7 @@ function Content() {
   const [showAllApps, setShowAllApps] = useState(false);
   const [showKeys, setShowKeys] = useState(false);
   const [overlayLevel, setOverlayLevelState] = useState<number>(0);
+  const [saveStatus, setSaveStatus] = useState<SaveStatus | null>(null);
   const [armedKey, setArmedKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const lastTempAlertRef = useRef<number>(0);
@@ -252,6 +288,7 @@ function Content() {
       if (typeof next.overlayLevel === "number") {
         setOverlayLevelState(next.overlayLevel);
       }
+      getSaveStatus().then(setSaveStatus).catch(() => {});
       if (next.syncedPlug) {
         getSettings().then(setSettings).catch(() => {});
         notify("Akıllı Priz", "Tuya ayarları PC'den otomatik senkronize edildi!");
@@ -1092,7 +1129,76 @@ function Content() {
         </>
       )}
 
-      {/* 6. Sistem & Ayarlar */}
+      {/* 6. Bulut Kayıtlar (PC ↔ Steam Deck Auto Save) */}
+      <PanelSection title="Bulut Kayıtlar (Saves)">
+        {(saveStatus?.conflicts || []).map((c) => (
+          <PanelSectionRow key={c.gameId}>
+            <div
+              style={{
+                background: "rgba(245,158,11,0.08)",
+                border: `1px solid rgba(245,158,11,0.45)`,
+                borderRadius: 11,
+                padding: "9px 10px",
+                width: "100%",
+                boxSizing: "border-box",
+              }}
+            >
+              <div style={{ fontSize: 12, fontWeight: 700, color: C.amber, marginBottom: 4 }}>
+                {`${c.name} · Kayıt Çakışması`}
+              </div>
+              <div style={{ fontSize: 10.5, color: C.soft, marginBottom: 2, fontVariantNumeric: "tabular-nums" }}>
+                {`Safak-PC: ${fmtSaveStamp(c.pcMtimeMs)} (${fmtSaveMb(c.pcBytes)})`}
+                {c.newerSide === "pc" && (
+                  <span style={{ color: C.emerald, fontWeight: 700, marginLeft: 5 }}>• Daha Yeni</span>
+                )}
+              </div>
+              <div style={{ fontSize: 10.5, color: C.soft, marginBottom: 8, fontVariantNumeric: "tabular-nums" }}>
+                {`Steam Deck: ${fmtSaveStamp(c.deckMtimeMs)} (${fmtSaveMb(c.deckBytes)})`}
+                {c.newerSide === "deck" && (
+                  <span style={{ color: C.emerald, fontWeight: 700, marginLeft: 5 }}>• Daha Yeni</span>
+                )}
+              </div>
+              <Focusable flow-children="horizontal" style={grid2Style}>
+                <DialogButton
+                  disabled={busy}
+                  style={actionBtnStyle(c.newerSide === "pc" ? "emerald" : "soft")}
+                  onClick={() => runAction(() => resolveSaveConflict(c.gameId, "pc"), "Kayıt Eşitlendi", "PC kaydı Deck'e indirildi.")}
+                >
+                  PC'yi Kullan
+                </DialogButton>
+                <DialogButton
+                  disabled={busy}
+                  style={actionBtnStyle(c.newerSide === "deck" ? "emerald" : "soft")}
+                  onClick={() => runAction(() => resolveSaveConflict(c.gameId, "deck"), "Kayıt Eşitlendi", "Deck kaydı PC'ye yüklendi.")}
+                >
+                  Deck'i Kullan
+                </DialogButton>
+              </Focusable>
+            </div>
+          </PanelSectionRow>
+        ))}
+
+        <PanelSectionRow>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", fontSize: 11, color: C.muted, padding: "2px 0" }}>
+            <span>{`${saveStatus?.gameCount ?? 0} oyun eşli${saveStatus?.pendingCount ? ` · ${saveStatus.pendingCount} bekliyor` : ""}`}</span>
+            <span style={{ fontVariantNumeric: "tabular-nums" }}>
+              {saveStatus?.lastRunAt ? `Son: ${fmtSaveStamp(saveStatus.lastRunAt)}` : "Hazır"}
+            </span>
+          </div>
+        </PanelSectionRow>
+
+        <PanelSectionRow>
+          <DialogButton
+            disabled={busy || Boolean(saveStatus?.syncing)}
+            style={actionBtnStyle("cyan")}
+            onClick={() => runAction(() => syncSavesNow(), "Bulut Kayıtlar", "Kayıtlar eşitlendi.")}
+          >
+            {saveStatus?.syncing ? "Eşitleniyor..." : "Save Eşitle"}
+          </DialogButton>
+        </PanelSectionRow>
+      </PanelSection>
+
+      {/* 7. Sistem & Ayarlar */}
       <PanelSection title="Sistem & Ayarlar">
         <PanelSectionRow>
           <ButtonItem
@@ -1247,11 +1353,39 @@ function Content() {
 }
 
 export default definePlugin(() => {
+  let reg: { unregister?: () => void } | null = null;
+  try {
+    const appsApi = (window as unknown as { SteamClient?: { Apps?: { RegisterForGameActionEnd?: (cb: () => void) => { unregister?: () => void } } } }).SteamClient?.Apps;
+    if (appsApi?.RegisterForGameActionEnd) {
+      reg = appsApi.RegisterForGameActionEnd(() => {
+        setTimeout(() => {
+          notifyGameClosed()
+            .then((res) => {
+              if (res && ((res.pulled || 0) > 0 || (res.pushed || 0) > 0)) {
+                notify("Bulut Kayıt", res.message || "Oyun kaydı eşitlendi.");
+              } else if (res && (res.conflicts || 0) > 0) {
+                notify("Bulut Kayıt Çakışması", "Hangi kaydın kalacağını Cloud Rig'den seçin.");
+              }
+            })
+            .catch(() => {});
+        }, 3000);
+      });
+    }
+  } catch {
+    // ignore if SteamClient hook is unavailable
+  }
+
   return {
     name: "Cloud Rig",
     titleView: <div>Cloud Rig</div>,
     content: <Content />,
     icon: <FaCloud />,
-    onDismount() {},
+    onDismount() {
+      try {
+        reg?.unregister?.();
+      } catch {
+        // ignore
+      }
+    },
   };
 });

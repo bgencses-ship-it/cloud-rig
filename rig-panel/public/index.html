@@ -197,6 +197,7 @@
       <span id="latestLogText" class="log-latest">Sistem hazır.</span>
       <div class="log-actions">
         <button id="openToolsBtn" class="btn-top" type="button">Araçlar</button>
+        <button id="openSavesBtn" class="btn-top" type="button">Kayıtlar</button>
         <button id="openStatsBtn" class="btn-top" type="button">İstatistik</button>
         <button id="setupPasskeyBtn" class="btn-top hidden" type="button">Face ID</button>
         <button id="openNotifBtn" class="btn-top" type="button">Bildirim</button>
@@ -352,6 +353,35 @@
           <span class="muted tabular">3.2 TL/kWh</span>
         </div>
         <div id="statsChartBars" class="stats-bars"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Cloud Saves (PC <-> Steam Deck) -->
+  <div id="savesModal" class="overlay hidden">
+    <div class="modal wide">
+      <div class="card-head">
+        <h3 class="card-title">Bulut Kayıtlar (PC ↔ Deck)</h3>
+        <div style="display:flex;gap:6px;">
+          <button id="scanSavesBtn" class="btn-top" type="button">Tara</button>
+          <button id="closeSavesModalBtn" class="btn-top" type="button">Kapat</button>
+        </div>
+      </div>
+      <div id="savesGamesList" class="app-list"></div>
+      <div class="divider"></div>
+      <div class="seg-block">
+        <span class="seg-label">Yeni Oyun Eşle</span>
+        <input id="saveGameNameInput" class="field" type="text" placeholder="Oyun adı (ör. Spider-Man 2)">
+        <select id="savePcScanSelect" class="field">
+          <option value="">PC Save Klasörünü Tara / Seç...</option>
+        </select>
+        <input id="savePcPathInput" class="field" type="text" placeholder="PC klasör yolu (C:\Users\Safak\...)">
+        <select id="saveDeckScanSelect" class="field">
+          <option value="">Deck Save Klasörünü Seç (Otomatik Tarama)...</option>
+        </select>
+        <input id="saveDeckPathInput" class="field" type="text" placeholder="Deck klasör yolu (/home/deck/.local/share/Steam/...)">
+        <input id="saveProcNameInput" class="field" type="text" placeholder="Oyun .exe adı (opsiyonel kilit, ör. Spider-Man2.exe)">
+        <button id="addSaveGameBtn" class="btn-cyan" type="button">Oyunu Eşle &amp; Kaydet</button>
       </div>
     </div>
   </div>

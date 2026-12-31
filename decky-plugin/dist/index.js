@@ -93,7 +93,7 @@ function FaTimes (props) {
   return GenIcon({"attr":{"viewBox":"0 0 640 512"},"child":[{"tag":"path","attr":{"d":"M537.6 226.6c4.1-10.7 6.4-22.4 6.4-34.6 0-53-43-96-96-96-19.7 0-38.1 6-53.3 16.2C367 64.2 315.3 32 256 32c-88.4 0-160 71.6-160 160 0 2.7.1 5.4.2 8.1C40.2 219.8 0 273.2 0 336c0 79.5 64.5 144 144 144h368c70.7 0 128-57.3 128-128 0-61.9-44-113.6-102.4-125.4z"},"child":[]}]})(props);
 }
 
-const PLUGIN_VERSION = "1.7.1";
+const PLUGIN_VERSION = "1.8.0";
 const getSettings = callable("get_settings");
 const saveSettings = callable("save_settings");
 const getStatus = callable("get_status");
@@ -114,6 +114,22 @@ const killProcess = callable("kill_process");
 const smartPlugAction = callable("smart_plug_action");
 const checkUpdate = callable("check_update");
 const applyUpdate = callable("apply_update");
+const getSaveStatus = callable("get_save_status");
+const syncSavesNow = callable("sync_saves_now");
+const resolveSaveConflict = callable("resolve_save_conflict");
+const notifyGameClosed = callable("notify_game_closed");
+function fmtSaveStamp(ms) {
+    if (!ms)
+        return "--";
+    const d = new Date(ms);
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${pad(d.getDate())}.${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function fmtSaveMb(bytes) {
+    if (!bytes)
+        return "0 KB";
+    return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
 function notify(title, body) {
     toaster.toast({ title, body });
 }
@@ -213,6 +229,7 @@ function Content() {
     const [showAllApps, setShowAllApps] = SP_REACT.useState(false);
     const [showKeys, setShowKeys] = SP_REACT.useState(false);
     const [overlayLevel, setOverlayLevelState] = SP_REACT.useState(0);
+    const [saveStatus, setSaveStatus] = SP_REACT.useState(null);
     const [armedKey, setArmedKey] = SP_REACT.useState(null);
     const [busy, setBusy] = SP_REACT.useState(false);
     const lastTempAlertRef = SP_REACT.useRef(0);
@@ -223,6 +240,7 @@ function Content() {
             if (typeof next.overlayLevel === "number") {
                 setOverlayLevelState(next.overlayLevel);
             }
+            getSaveStatus().then(setSaveStatus).catch(() => { });
             if (next.syncedPlug) {
                 getSettings().then(setSettings).catch(() => { });
                 notify("Akıllı Priz", "Tuya ayarları PC'den otomatik senkronize edildi!");
@@ -486,7 +504,14 @@ function Content() {
                                                 background: "rgba(255,255,255,0.06)",
                                                 border: `1px solid ${C.border}`,
                                                 color: C.soft,
-                                            }, onClick: () => runAction(() => restartService(svc.key), svc.label, "Yeniden başlatıldı."), children: SP_JSX.jsx(FaRedo, { size: 11 }) })] }) }, svc.key)))] })] })), SP_JSX.jsxs(DFL.PanelSection, { title: "Sistem & Ayarlar", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", disabled: busy, onClick: async () => {
+                                            }, onClick: () => runAction(() => restartService(svc.key), svc.label, "Yeniden başlatıldı."), children: SP_JSX.jsx(FaRedo, { size: 11 }) })] }) }, svc.key)))] })] })), SP_JSX.jsxs(DFL.PanelSection, { title: "Bulut Kay\u0131tlar (Saves)", children: [(saveStatus?.conflicts || []).map((c) => (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: {
+                                background: "rgba(245,158,11,0.08)",
+                                border: `1px solid rgba(245,158,11,0.45)`,
+                                borderRadius: 11,
+                                padding: "9px 10px",
+                                width: "100%",
+                                boxSizing: "border-box",
+                            }, children: [SP_JSX.jsx("div", { style: { fontSize: 12, fontWeight: 700, color: C.amber, marginBottom: 4 }, children: `${c.name} · Kayıt Çakışması` }), SP_JSX.jsxs("div", { style: { fontSize: 10.5, color: C.soft, marginBottom: 2, fontVariantNumeric: "tabular-nums" }, children: [`Safak-PC: ${fmtSaveStamp(c.pcMtimeMs)} (${fmtSaveMb(c.pcBytes)})`, c.newerSide === "pc" && (SP_JSX.jsx("span", { style: { color: C.emerald, fontWeight: 700, marginLeft: 5 }, children: "\u2022 Daha Yeni" }))] }), SP_JSX.jsxs("div", { style: { fontSize: 10.5, color: C.soft, marginBottom: 8, fontVariantNumeric: "tabular-nums" }, children: [`Steam Deck: ${fmtSaveStamp(c.deckMtimeMs)} (${fmtSaveMb(c.deckBytes)})`, c.newerSide === "deck" && (SP_JSX.jsx("span", { style: { color: C.emerald, fontWeight: 700, marginLeft: 5 }, children: "\u2022 Daha Yeni" }))] }), SP_JSX.jsxs(DFL.Focusable, { "flow-children": "horizontal", style: grid2Style, children: [SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: actionBtnStyle(c.newerSide === "pc" ? "emerald" : "soft"), onClick: () => runAction(() => resolveSaveConflict(c.gameId, "pc"), "Kayıt Eşitlendi", "PC kaydı Deck'e indirildi."), children: "PC'yi Kullan" }), SP_JSX.jsx(DFL.DialogButton, { disabled: busy, style: actionBtnStyle(c.newerSide === "deck" ? "emerald" : "soft"), onClick: () => runAction(() => resolveSaveConflict(c.gameId, "deck"), "Kayıt Eşitlendi", "Deck kaydı PC'ye yüklendi."), children: "Deck'i Kullan" })] })] }) }, c.gameId))), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", fontSize: 11, color: C.muted, padding: "2px 0" }, children: [SP_JSX.jsx("span", { children: `${saveStatus?.gameCount ?? 0} oyun eşli${saveStatus?.pendingCount ? ` · ${saveStatus.pendingCount} bekliyor` : ""}` }), SP_JSX.jsx("span", { style: { fontVariantNumeric: "tabular-nums" }, children: saveStatus?.lastRunAt ? `Son: ${fmtSaveStamp(saveStatus.lastRunAt)}` : "Hazır" })] }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.DialogButton, { disabled: busy || Boolean(saveStatus?.syncing), style: actionBtnStyle("cyan"), onClick: () => runAction(() => syncSavesNow(), "Bulut Kayıtlar", "Kayıtlar eşitlendi."), children: saveStatus?.syncing ? "Eşitleniyor..." : "Save Eşitle" }) })] }), SP_JSX.jsxs(DFL.PanelSection, { title: "Sistem & Ayarlar", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", disabled: busy, onClick: async () => {
                                 setBusy(true);
                                 try {
                                     const chk = await checkUpdate();
@@ -513,12 +538,42 @@ function Content() {
                                     }, children: "Ayarlar\u0131 Kaydet" }) })] }))] })] }));
 }
 var index = definePlugin(() => {
+    let reg = null;
+    try {
+        const appsApi = window.SteamClient?.Apps;
+        if (appsApi?.RegisterForGameActionEnd) {
+            reg = appsApi.RegisterForGameActionEnd(() => {
+                setTimeout(() => {
+                    notifyGameClosed()
+                        .then((res) => {
+                        if (res && ((res.pulled || 0) > 0 || (res.pushed || 0) > 0)) {
+                            notify("Bulut Kayıt", res.message || "Oyun kaydı eşitlendi.");
+                        }
+                        else if (res && (res.conflicts || 0) > 0) {
+                            notify("Bulut Kayıt Çakışması", "Hangi kaydın kalacağını Cloud Rig'den seçin.");
+                        }
+                    })
+                        .catch(() => { });
+                }, 3000);
+            });
+        }
+    }
+    catch {
+        // ignore if SteamClient hook is unavailable
+    }
     return {
         name: "Cloud Rig",
         titleView: SP_JSX.jsx("div", { children: "Cloud Rig" }),
         content: SP_JSX.jsx(Content, {}),
         icon: SP_JSX.jsx(FaCloud, {}),
-        onDismount() { },
+        onDismount() {
+            try {
+                reg?.unregister?.();
+            }
+            catch {
+                // ignore
+            }
+        },
     };
 });
 

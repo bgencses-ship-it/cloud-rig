@@ -10,17 +10,19 @@ import re
 import shutil
 import socket
 import ssl
+import struct
 import subprocess
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 from typing import Any
 
 import decky
 
-PLUGIN_VERSION = "1.7.1"
+PLUGIN_VERSION = "1.8.0"
 
 
 def _ssl_context() -> ssl.SSLContext:
@@ -171,6 +173,138 @@ def send_wol_sync(mac: str, lan_ip: str = "", port: int = 9) -> list[str]:
     return sent_to
 
 
+SAVE_MAX_FILES = 2000
+SAVE_MAX_BYTES = 100 * 1024 * 1024
+SAVE_SKIP_RE = re.compile(r"^\.|^thumbs\.db$|\.tmp$|\.bak$", re.IGNORECASE)
+SAVE_NOISY_DIRS = {
+    "microsoft", "nvidia", "intel", "amd", "temp", "cache", "steam",
+    "dxvk_state_cache", "crashdumps", "packages", "windows", "internet explorer",
+}
+
+
+def compute_dir_meta(dir_path: str) -> dict[str, Any]:
+    """Deterministic directory hash & metadata matching rig-panel/src/saves.js."""
+    if not dir_path or not os.path.isdir(dir_path):
+        return {"exists": False, "hash": None, "newestMtimeMs": 0, "totalBytes": 0, "fileCount": 0}
+
+    files: list[tuple[str, str, int, float]] = []
+    total_bytes = 0
+    for root, dirs, filenames in os.walk(dir_path):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        for fname in filenames:
+            if len(files) >= SAVE_MAX_FILES:
+                break
+            if SAVE_SKIP_RE.search(fname):
+                continue
+            full = os.path.join(root, fname)
+            if os.path.islink(full):
+                continue
+            try:
+                st = os.stat(full)
+                if not os.path.isfile(full):
+                    continue
+                if total_bytes + st.st_size > SAVE_MAX_BYTES:
+                    continue
+                rel = os.path.relpath(full, dir_path).replace(os.sep, "/")
+                files.append((full, rel, st.st_size, st.st_mtime * 1000.0))
+                total_bytes += st.st_size
+            except OSError:
+                continue
+        if len(files) >= SAVE_MAX_FILES:
+            break
+
+    if not files:
+        return {"exists": True, "hash": None, "newestMtimeMs": 0, "totalBytes": 0, "fileCount": 0}
+
+    files.sort(key=lambda item: item[1].lower())
+    hasher = hashlib.sha256()
+    newest_mtime = 0.0
+    for full, rel, fsize, mtime_ms in files:
+        if mtime_ms > newest_mtime:
+            newest_mtime = mtime_ms
+        hasher.update(f"{rel.lower()}\0{fsize}\0".encode("utf-8"))
+        with open(full, "rb") as f:
+            while True:
+                chunk = f.read(65536)
+                if not chunk:
+                    break
+                hasher.update(chunk)
+
+    return {
+        "exists": True,
+        "hash": hasher.hexdigest(),
+        "newestMtimeMs": int(round(newest_mtime)),
+        "totalBytes": total_bytes,
+        "fileCount": len(files),
+    }
+
+
+def parse_shortcuts_vdf(vdf_path: str) -> list[dict[str, Any]]:
+    """Minimal binary Valve Data File parser for Steam shortcuts.vdf."""
+    if not os.path.isfile(vdf_path):
+        return []
+    with open(vdf_path, "rb") as f:
+        data = f.read()
+
+    pos = 0
+    n = len(data)
+
+    def read_cstr() -> str:
+        nonlocal pos
+        end = data.find(b"\x00", pos)
+        if end == -1:
+            pos = n
+            return ""
+        val = data[pos:end].decode("utf-8", errors="replace")
+        pos = end + 1
+        return val
+
+    def parse_map() -> dict[str, Any]:
+        nonlocal pos
+        out: dict[str, Any] = {}
+        while pos < n:
+            t = data[pos]
+            pos += 1
+            if t == 0x08:
+                break
+            key = read_cstr()
+            if t == 0x00:
+                out[key] = parse_map()
+            elif t == 0x01:
+                out[key] = read_cstr()
+            elif t == 0x02:
+                if pos + 4 <= n:
+                    val = struct.unpack_from("<I", data, pos)[0]
+                    pos += 4
+                else:
+                    val = 0
+                out[key] = val
+            else:
+                break
+        return out
+
+    root = parse_map()
+    shortcuts = root.get("shortcuts") or {}
+    if not isinstance(shortcuts, dict):
+        return []
+    items: list[dict[str, Any]] = []
+    for entry in shortcuts.values():
+        if not isinstance(entry, dict):
+            continue
+        app_name = str(entry.get("AppName") or entry.get("appname") or "").strip()
+        exe = str(entry.get("Exe") or entry.get("exe") or "").strip()
+        raw_id = entry.get("appid")
+        if isinstance(raw_id, int) and raw_id > 0:
+            appid = raw_id
+        elif app_name:
+            appid = (zlib.crc32(f"{exe}{app_name}".encode("utf-8")) & 0xFFFFFFFF) | 0x80000000
+        else:
+            continue
+        if app_name:
+            items.append({"name": app_name, "appid": str(appid), "exe": exe})
+    return items
+
+
 class Plugin:
     settings: dict[str, Any] = dict(DEFAULT_SETTINGS)
     tokens: dict[str, str] = {}
@@ -183,6 +317,10 @@ class Plugin:
     last_ping_ts: float = 0.0
     last_snap: dict[str, Any] | None = None
     overlay_miss_count: int = 0
+    save_sync_task: asyncio.Task[Any] | None = None
+    save_syncing: bool = False
+    last_save_sync_at: int = 0
+    last_inventory_ts: float = 0.0
 
     def _settings_path(self) -> str:
         return os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "settings.json")
@@ -559,14 +697,457 @@ class Plugin:
         self.overlay_level = int(self.settings.get("overlayLevel", 0) or 0)
         if self.overlay_level > 0:
             self.overlay_task = asyncio.create_task(self._overlay_loop())
+        self.save_sync_task = asyncio.create_task(self._save_sync_loop())
         decky.logger.info("Cloud Rig Decky Plugin baslatildi.")
 
     async def _unload(self) -> None:
         self.overlay_level = 0
         if self.overlay_task and not self.overlay_task.done():
             self.overlay_task.cancel()
+        if self.save_sync_task and not self.save_sync_task.done():
+            self.save_sync_task.cancel()
         await asyncio.to_thread(self._restore_mango_config_sync)
         decky.logger.info("Cloud Rig Decky Plugin durduruldu.")
+
+    def _save_state_path(self) -> str:
+        return os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "save_state.json")
+
+    def _load_save_state_sync(self) -> dict[str, Any]:
+        path = self._save_state_path()
+        default = {"games": {}, "cachedGames": []}
+        if os.path.exists(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    default.update(data)
+            except Exception:
+                pass
+        return default
+
+    def _save_save_state_sync(self, st: dict[str, Any]) -> None:
+        os.makedirs(decky.DECKY_PLUGIN_SETTINGS_DIR, exist_ok=True)
+        tmp = f"{self._save_state_path()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(st, f, indent=2)
+        os.replace(tmp, self._save_state_path())
+
+    def _scan_deck_games_sync(self) -> dict[str, Any]:
+        steam_root = "/home/deck/.local/share/Steam"
+        games: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        userdata_dir = os.path.join(steam_root, "userdata")
+        if os.path.isdir(userdata_dir):
+            for uid in os.listdir(userdata_dir):
+                vdf = os.path.join(userdata_dir, uid, "config", "shortcuts.vdf")
+                for item in parse_shortcuts_vdf(vdf):
+                    if item["appid"] not in seen_ids:
+                        seen_ids.add(item["appid"])
+                        games.append(item)
+
+        compat_root = os.path.join(steam_root, "steamapps", "compatdata")
+        by_appid = {g["appid"]: g["name"] for g in games}
+        candidates: list[dict[str, Any]] = []
+        if os.path.isdir(compat_root):
+            for appid in os.listdir(compat_root):
+                drive_c = os.path.join(compat_root, appid, "pfx", "drive_c")
+                if not os.path.isdir(drive_c):
+                    continue
+                gname = by_appid.get(appid, f"App {appid}")
+                sub_roots = [
+                    ("My Games", os.path.join(drive_c, "users", "steamuser", "Documents", "My Games")),
+                    ("Documents", os.path.join(drive_c, "users", "steamuser", "Documents")),
+                    ("Saved Games", os.path.join(drive_c, "users", "steamuser", "Saved Games")),
+                    ("Roaming", os.path.join(drive_c, "users", "steamuser", "AppData", "Roaming")),
+                    ("Local", os.path.join(drive_c, "users", "steamuser", "AppData", "Local")),
+                    ("PublicDocs", os.path.join(drive_c, "users", "Public", "Documents")),
+                ]
+                for src_lbl, root_dir in sub_roots:
+                    if not os.path.isdir(root_dir):
+                        continue
+                    try:
+                        entries = os.listdir(root_dir)
+                    except OSError:
+                        continue
+                    for entry in entries:
+                        if entry.startswith(".") or entry.lower() in SAVE_NOISY_DIRS:
+                            continue
+                        if src_lbl == "Documents" and entry.lower() == "my games":
+                            continue
+                        full = os.path.join(root_dir, entry)
+                        if not os.path.isdir(full):
+                            continue
+                        try:
+                            if not os.listdir(full):
+                                continue
+                            mtime = int(round(os.stat(full).st_mtime * 1000.0))
+                        except OSError:
+                            continue
+                        candidates.append({
+                            "label": f"{gname} → {entry} ({src_lbl})",
+                            "path": full,
+                            "gameName": gname if appid in by_appid else entry,
+                            "appid": appid,
+                            "mtimeMs": mtime,
+                        })
+
+        candidates.sort(key=lambda c: c.get("mtimeMs", 0), reverse=True)
+        return {"games": games[:80], "candidates": candidates[:60]}
+
+    def _authed_download_bytes_sync(self, path: str, timeout: float = 30.0) -> bytes:
+        base_url, _ = self._resolve_active_endpoint_sync()
+        if not base_url:
+            raise RuntimeError("Rig cevrimdisi.")
+        token = self.tokens.get(base_url) or self._login_sync(base_url)
+        req = urllib.request.Request(f"{base_url}{path}", headers={"Authorization": f"Bearer {token}"}, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read()
+        except urllib.error.HTTPError as err:
+            if err.code == 401:
+                token = self._login_sync(base_url)
+                req2 = urllib.request.Request(f"{base_url}{path}", headers={"Authorization": f"Bearer {token}"}, method="GET")
+                with urllib.request.urlopen(req2, timeout=timeout) as resp:
+                    return resp.read()
+            raise RuntimeError(f"Indirme hatasi (HTTP {err.code})")
+
+    def _authed_upload_bytes_sync(self, path: str, payload: bytes, timeout: float = 30.0) -> dict[str, Any]:
+        base_url, _ = self._resolve_active_endpoint_sync()
+        if not base_url:
+            raise RuntimeError("Rig cevrimdisi.")
+        token = self.tokens.get(base_url) or self._login_sync(base_url)
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/zip"}
+        req = urllib.request.Request(f"{base_url}{path}", data=payload, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8")
+                return json.loads(raw) if raw else {}
+        except urllib.error.HTTPError as err:
+            if err.code == 401:
+                token = self._login_sync(base_url)
+                headers["Authorization"] = f"Bearer {token}"
+                req2 = urllib.request.Request(f"{base_url}{path}", data=payload, headers=headers, method="POST")
+                with urllib.request.urlopen(req2, timeout=timeout) as resp:
+                    raw = resp.read().decode("utf-8")
+                    return json.loads(raw) if raw else {}
+            raw = err.read().decode("utf-8", errors="ignore")
+            try:
+                parsed = json.loads(raw) if raw else {}
+            except Exception:
+                parsed = {"error": raw or f"HTTP {err.code}"}
+            raise RuntimeError(parsed.get("error") or f"HTTP {err.code}")
+
+    def _backup_deck_dir_sync(self, game_id: str, deck_path: str) -> None:
+        meta = compute_dir_meta(deck_path)
+        if not meta["exists"] or meta["fileCount"] == 0:
+            return
+        bkp_dir = os.path.join("/home/deck/.local/share/cloud-rig/save-backups", game_id)
+        os.makedirs(bkp_dir, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        out_zip = os.path.join(bkp_dir, f"{stamp}.zip")
+        with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for root, _, files in os.walk(deck_path):
+                for fname in files:
+                    full = os.path.join(root, fname)
+                    if os.path.islink(full):
+                        continue
+                    rel = os.path.relpath(full, deck_path)
+                    zf.write(full, rel)
+        zips = sorted(
+            [os.path.join(bkp_dir, f) for f in os.listdir(bkp_dir) if f.endswith(".zip")],
+            key=lambda p: os.path.getmtime(p),
+            reverse=True,
+        )
+        for old in zips[5:]:
+            try:
+                os.remove(old)
+            except OSError:
+                pass
+
+    def _zip_dir_to_bytes_sync(self, dir_path: str) -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for root, dirs, files in os.walk(dir_path):
+                dirs[:] = [d for d in dirs if not d.startswith(".")]
+                for fname in files:
+                    if SAVE_SKIP_RE.search(fname):
+                        continue
+                    full = os.path.join(root, fname)
+                    if os.path.islink(full):
+                        continue
+                    rel = os.path.relpath(full, dir_path).replace(os.sep, "/")
+                    zf.write(full, rel)
+        return buf.getvalue()
+
+    def _extract_zip_to_dir_sync(self, zip_bytes: bytes, target_dir: str) -> None:
+        stage_dir = f"{target_dir}.cloudrig_stage_{int(time.time())}"
+        os.makedirs(stage_dir, exist_ok=True)
+        try:
+            with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+                for member in zf.infolist():
+                    if member.is_dir():
+                        continue
+                    norm = os.path.normpath(member.filename)
+                    if norm.startswith("..") or os.path.isabs(norm):
+                        raise RuntimeError("Guvenlik: ZIP icinde gecersiz yol.")
+                    dest = os.path.join(stage_dir, norm)
+                    os.makedirs(os.path.dirname(dest), exist_ok=True)
+                    with zf.open(member) as src, open(dest, "wb") as dst:
+                        shutil.copyfileobj(src, dst)
+            os.makedirs(target_dir, exist_ok=True)
+            for item in os.listdir(target_dir):
+                p = os.path.join(target_dir, item)
+                if os.path.isdir(p):
+                    shutil.rmtree(p, ignore_errors=True)
+                else:
+                    try:
+                        os.remove(p)
+                    except OSError:
+                        pass
+            for item in os.listdir(stage_dir):
+                shutil.move(os.path.join(stage_dir, item), os.path.join(target_dir, item))
+        finally:
+            shutil.rmtree(stage_dir, ignore_errors=True)
+
+    def _is_game_running_on_deck_sync(self, game: dict[str, Any]) -> bool:
+        proc_name = str(game.get("processName") or "").strip()
+        deck_path = str(game.get("deckPath") or "")
+        patterns: list[str] = []
+        if proc_name:
+            patterns.append(proc_name)
+        m = re.search(r"compatdata/(\d+)", deck_path)
+        if m:
+            patterns.append(f"compatdata/{m.group(1)}")
+        for pat in patterns:
+            try:
+                res = subprocess.run(["pgrep", "-f", pat], capture_output=True, timeout=1.5)
+                if res.returncode == 0 and res.stdout.strip():
+                    return True
+            except Exception:
+                pass
+        return False
+
+    def _sync_game_sync(
+        self,
+        game: dict[str, Any],
+        st: dict[str, Any],
+        force_choice: str | None = None,
+    ) -> str:
+        gid = str(game.get("id") or "")
+        deck_path = str(game.get("deckPath") or "").strip()
+        if not gid or not deck_path:
+            return "skipped"
+        if self._is_game_running_on_deck_sync(game):
+            return "running"
+
+        gstate = st.setdefault("games", {}).setdefault(gid, {})
+        pc_meta = game.get("pcMeta") or {}
+        pc_hash = pc_meta.get("hash")
+        pc_mtime = int(pc_meta.get("newestMtimeMs") or 0)
+        pc_bytes = int(pc_meta.get("totalBytes") or 0)
+
+        deck_meta = compute_dir_meta(deck_path)
+        deck_hash = deck_meta.get("hash")
+        deck_mtime = int(deck_meta.get("newestMtimeMs") or 0)
+        deck_bytes = int(deck_meta.get("totalBytes") or 0)
+
+        base_hash = gstate.get("lastSyncHash") or game.get("lastSyncHash")
+
+        if force_choice == "pc":
+            if not pc_hash:
+                raise RuntimeError("PC kayit klasoru bos.")
+            self._backup_deck_dir_sync(gid, deck_path)
+            zbytes = self._authed_download_bytes_sync(f"/api/saves/{gid}/download")
+            self._extract_zip_to_dir_sync(zbytes, deck_path)
+            new_meta = compute_dir_meta(deck_path)
+            gstate["lastSyncHash"] = new_meta.get("hash") or pc_hash
+            gstate["pendingPush"] = False
+            gstate["conflict"] = None
+            gstate["lastSyncAt"] = int(time.time() * 1000)
+            self._authed_request_sync(
+                f"/api/saves/{gid}/mark-synced",
+                method="POST",
+                body={"hash": gstate["lastSyncHash"], "direction": "pc_to_deck"},
+            )
+            return "pulled"
+
+        if force_choice == "deck":
+            if not deck_hash:
+                raise RuntimeError("Deck kayit klasoru bos.")
+            zbytes = self._zip_dir_to_bytes_sync(deck_path)
+            up = self._authed_upload_bytes_sync(f"/api/saves/{gid}/upload", zbytes)
+            new_hash = (up.get("pcMeta") or {}).get("hash") or deck_hash
+            gstate["lastSyncHash"] = new_hash
+            gstate["pendingPush"] = False
+            gstate["conflict"] = None
+            gstate["lastSyncAt"] = int(time.time() * 1000)
+            return "pushed"
+
+        if not pc_hash and not deck_hash:
+            gstate["conflict"] = None
+            gstate["pendingPush"] = False
+            return "noop"
+
+        if pc_hash == deck_hash:
+            gstate["lastSyncHash"] = pc_hash
+            gstate["pendingPush"] = False
+            gstate["conflict"] = None
+            return "noop"
+
+        if (pc_hash and not deck_hash) or (pc_hash and pc_hash != base_hash and deck_hash == base_hash):
+            self._backup_deck_dir_sync(gid, deck_path)
+            zbytes = self._authed_download_bytes_sync(f"/api/saves/{gid}/download")
+            self._extract_zip_to_dir_sync(zbytes, deck_path)
+            new_meta = compute_dir_meta(deck_path)
+            gstate["lastSyncHash"] = new_meta.get("hash") or pc_hash
+            gstate["pendingPush"] = False
+            gstate["conflict"] = None
+            gstate["lastSyncAt"] = int(time.time() * 1000)
+            self._authed_request_sync(
+                f"/api/saves/{gid}/mark-synced",
+                method="POST",
+                body={"hash": gstate["lastSyncHash"], "direction": "pc_to_deck"},
+            )
+            return "pulled"
+
+        if (deck_hash and not pc_hash) or (deck_hash and deck_hash != base_hash and pc_hash == base_hash):
+            zbytes = self._zip_dir_to_bytes_sync(deck_path)
+            up = self._authed_upload_bytes_sync(f"/api/saves/{gid}/upload", zbytes)
+            new_hash = (up.get("pcMeta") or {}).get("hash") or deck_hash
+            gstate["lastSyncHash"] = new_hash
+            gstate["pendingPush"] = False
+            gstate["conflict"] = None
+            gstate["lastSyncAt"] = int(time.time() * 1000)
+            return "pushed"
+
+        # Both changed independently -> Steam Cloud style conflict prompt
+        gstate["conflict"] = {
+            "gameId": gid,
+            "name": game.get("name", gid),
+            "pcMtimeMs": pc_mtime,
+            "pcBytes": pc_bytes,
+            "deckMtimeMs": deck_mtime,
+            "deckBytes": deck_bytes,
+            "newerSide": "pc" if pc_mtime >= deck_mtime else "deck",
+        }
+        return "conflict"
+
+    def _sync_all_saves_sync(self, force_inventory: bool = False) -> dict[str, Any]:
+        if self.save_syncing:
+            return {"ok": True, "pulled": 0, "pushed": 0, "conflicts": 0, "message": "Senkron zaten sürüyor."}
+        self.save_syncing = True
+        st = self._load_save_state_sync()
+        pulled = 0
+        pushed = 0
+        conflicts = 0
+        try:
+            now = time.time()
+            try:
+                _, data = self._authed_request_sync("/api/saves", method="GET", timeout=3.0)
+                games = data.get("games") or []
+                st["cachedGames"] = games
+                if force_inventory or (now - self.last_inventory_ts > 600):
+                    inv = self._scan_deck_games_sync()
+                    self._authed_request_sync("/api/saves/deck-inventory", method="POST", body=inv, timeout=4.0)
+                    self.last_inventory_ts = now
+
+                for g in games:
+                    if not g.get("autoSync", True):
+                        continue
+                    gid = str(g.get("id") or "")
+                    if (st.get("games", {}).get(gid) or {}).get("conflict"):
+                        conflicts += 1
+                        continue
+                    try:
+                        outcome = self._sync_game_sync(g, st)
+                        if outcome == "pulled":
+                            pulled += 1
+                        elif outcome == "pushed":
+                            pushed += 1
+                        elif outcome == "conflict":
+                            conflicts += 1
+                    except Exception as g_exc:
+                        decky.logger.warning(f"Save sync error for {gid}: {g_exc}")
+            except Exception:
+                # PC offline: check local changes to mark pendingPush
+                for g in st.get("cachedGames") or []:
+                    gid = str(g.get("id") or "")
+                    dpath = str(g.get("deckPath") or "")
+                    if not gid or not dpath:
+                        continue
+                    gstate = st.setdefault("games", {}).setdefault(gid, {})
+                    dmeta = compute_dir_meta(dpath)
+                    base_hash = gstate.get("lastSyncHash") or g.get("lastSyncHash")
+                    if dmeta.get("hash") and dmeta.get("hash") != base_hash:
+                        gstate["pendingPush"] = True
+
+            self.last_save_sync_at = int(time.time() * 1000)
+            self._save_save_state_sync(st)
+            parts: list[str] = []
+            if pulled:
+                parts.append(f"{pulled} PC→Deck")
+            if pushed:
+                parts.append(f"{pushed} Deck→PC")
+            if conflicts:
+                parts.append(f"{conflicts} çakışma")
+            msg = f"Kayıtlar eşitlendi ({', '.join(parts)})" if parts else "Tüm kayıtlar güncel."
+            return {"ok": True, "pulled": pulled, "pushed": pushed, "conflicts": conflicts, "message": msg}
+        finally:
+            self.save_syncing = False
+
+    async def _save_sync_loop(self) -> None:
+        await asyncio.sleep(10)
+        while True:
+            try:
+                await asyncio.to_thread(self._sync_all_saves_sync, False)
+            except Exception as exc:
+                decky.logger.warning(f"Save sync loop error: {exc}")
+            await asyncio.sleep(45)
+
+    async def get_save_status(self) -> dict[str, Any]:
+        def _run() -> dict[str, Any]:
+            st = self._load_save_state_sync()
+            games = st.get("cachedGames") or []
+            gmap = st.get("games") or {}
+            conflicts = [gmap[k]["conflict"] for k in gmap if isinstance(gmap[k], dict) and gmap[k].get("conflict")]
+            pending = sum(1 for k in gmap if isinstance(gmap[k], dict) and gmap[k].get("pendingPush"))
+            return {
+                "ok": True,
+                "gameCount": len(games),
+                "conflicts": conflicts,
+                "pendingCount": pending,
+                "lastRunAt": self.last_save_sync_at,
+                "syncing": self.save_syncing,
+            }
+
+        return await asyncio.to_thread(_run)
+
+    async def sync_saves_now(self) -> dict[str, Any]:
+        return await asyncio.to_thread(self._sync_all_saves_sync, True)
+
+    async def resolve_save_conflict(self, game_id: str, choice: str) -> dict[str, Any]:
+        if choice not in ("pc", "deck"):
+            return {"ok": False, "error": "Gecersiz secim."}
+
+        def _run() -> dict[str, Any]:
+            _, data = self._authed_request_sync("/api/saves", method="GET", timeout=3.0)
+            games = data.get("games") or []
+            match = next((g for g in games if g.get("id") == game_id), None)
+            if not match:
+                return {"ok": False, "error": "Oyun bulunamadi."}
+            st = self._load_save_state_sync()
+            res = self._sync_game_sync(match, st, force_choice=choice)
+            self._save_save_state_sync(st)
+            label = "PC kaydı Deck'e indirildi" if res == "pulled" else "Deck kaydı PC'ye yüklendi"
+            return {"ok": True, "message": f"{match.get('name', game_id)}: {label}!"}
+
+        try:
+            return await asyncio.to_thread(_run)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    async def notify_game_closed(self) -> dict[str, Any]:
+        return await asyncio.to_thread(self._sync_all_saves_sync, False)
 
     async def set_overlay_level(self, level: int) -> dict[str, Any]:
         try:
