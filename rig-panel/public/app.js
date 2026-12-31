@@ -994,8 +994,26 @@ $('screenTypeInput').addEventListener('keydown', (e) => {
   }
 });
 
-// Quick Tools Modal (Volume, Clipboard, File Upload, Emergency Recovery)
-$('openToolsBtn').addEventListener('click', () => $('toolsModal').classList.remove('hidden'));
+// Quick Tools Modal (Volume, Clipboard, File Upload, Emergency Recovery, Desktop Icons)
+async function loadDesktopIconState() {
+  try {
+    const res = await fetch('/api/desktop/icons', { headers: authHeaders() });
+    const data = await res.json();
+    if (!res.ok || !data.ok) return;
+    $('toggleIconAutoRestore').classList.toggle('on', Boolean(data.autoRestore));
+    const list = data.layouts || [];
+    $('iconLayoutsSummary').textContent = list.length > 0
+      ? `Kayıtlı: ${list.map((l) => `${l.resolution} (${l.count})`).join(', ')}`
+      : 'Henüz kayıtlı düzen yok';
+  } catch {
+    // ignore
+  }
+}
+
+$('openToolsBtn').addEventListener('click', () => {
+  $('toolsModal').classList.remove('hidden');
+  loadDesktopIconState();
+});
 $('closeToolsModalBtn').addEventListener('click', () => $('toolsModal').classList.add('hidden'));
 
 $('volumeSlider').addEventListener('input', (e) => {
@@ -1100,6 +1118,42 @@ $('pingTestBtn').addEventListener('click', async () => {
     showToast(res.message);
   } catch (err) {
     diag.textContent = err.message;
+    showToast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('toggleIconAutoRestore').addEventListener('click', async () => {
+  const next = !$('toggleIconAutoRestore').classList.contains('on');
+  try {
+    const res = await apiPost('/api/desktop/icons/auto', { enabled: next });
+    $('toggleIconAutoRestore').classList.toggle('on', Boolean(res.autoRestore));
+    showToast(res.autoRestore ? 'Çözünürlük değişince otomatik düzeltme açıldı.' : 'Otomatik düzeltme kapatıldı.');
+  } catch (err) { showToast(err.message); }
+});
+
+$('saveIconsBtn').addEventListener('click', async () => {
+  const btn = $('saveIconsBtn');
+  btn.disabled = true;
+  try {
+    const res = await apiPost('/api/desktop/icons/save');
+    showToast(res.message);
+    await loadDesktopIconState();
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('restoreIconsBtn').addEventListener('click', async () => {
+  const btn = $('restoreIconsBtn');
+  btn.disabled = true;
+  try {
+    const res = await apiPost('/api/desktop/icons/restore');
+    showToast(res.message);
+  } catch (err) {
     showToast(err.message);
   } finally {
     btn.disabled = false;

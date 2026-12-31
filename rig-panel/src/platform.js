@@ -160,6 +160,12 @@ function createMockAdapter() {
   let mockVolume = 65;
   let mockMuted = false;
   let lastClipboard = '';
+  const mockIconState = {
+    autoRestore: true,
+    layouts: {
+      '2560x1600': { savedAt: Date.now(), count: 14 }
+    }
+  };
   const services = {
     streaming: { name: 'SunshineService', displayName: 'Sunshine', installed: true, running: true },
     tailscale: { name: 'Tailscale', displayName: 'Tailscale', installed: true, running: true },
@@ -520,6 +526,40 @@ function createMockAdapter() {
         message: `${base} indirilenlere kaydedildi (Simülasyon).`
       };
     },
+    getDesktopIconState() {
+      return {
+        ok: true,
+        autoRestore: mockIconState.autoRestore,
+        layouts: Object.entries(mockIconState.layouts).map(([resolution, v]) => ({
+          resolution,
+          count: v.count,
+          savedAt: v.savedAt
+        }))
+      };
+    },
+    setDesktopIconAutoRestore(enabled) {
+      mockIconState.autoRestore = Boolean(enabled);
+      return this.getDesktopIconState();
+    },
+    async saveDesktopIcons() {
+      mockIconState.layouts['2560x1600'] = { savedAt: Date.now(), count: 14 };
+      return {
+        ok: true,
+        resolution: '2560x1600',
+        count: 14,
+        simulated: true,
+        message: '2560x1600 için 14 simge konumu kaydedildi (Simülasyon).'
+      };
+    },
+    async restoreDesktopIcons() {
+      return {
+        ok: true,
+        resolution: '2560x1600',
+        restoredCount: 14,
+        simulated: true,
+        message: '2560x1600 simge düzeni geri yüklendi (14 simge, Simülasyon).'
+      };
+    },
     close() {}
   };
 }
@@ -540,6 +580,29 @@ function createWindowsAdapter() {
   let detectedStreamingService = null;
   const nvidiaSmiPath = findNvidiaSmiPath();
   const fpsMonitor = createFpsMonitor({ isMock: false });
+  const iconPublicDir = path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'CloudRig');
+  const iconStorePath = path.join(iconPublicDir, 'icon-layouts.json');
+
+  function loadIconStore() {
+    if (fs.existsSync(iconStorePath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(iconStorePath, 'utf8').replace(/^\uFEFF/, ''));
+        if (parsed && typeof parsed === 'object') {
+          return { autoRestore: parsed.autoRestore !== false, layouts: parsed.layouts || {} };
+        }
+      } catch {
+        // fallback to default
+      }
+    }
+    return { autoRestore: true, layouts: {} };
+  }
+
+  function saveIconStore(store) {
+    fs.mkdirSync(iconPublicDir, { recursive: true });
+    const tmp = `${iconStorePath}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
+    fs.renameSync(tmp, iconStorePath);
+  }
 
   async function runInteractivePs(taskName, psContent, timeoutMs = 8000) {
     const tmpDir = path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'CloudRig');
@@ -1584,6 +1647,342 @@ public class GpuResetInject {
         savedPath: targetPath,
         message: `${path.basename(targetPath)} (${Math.max(1, Math.round(buf.length / 1024))} KB) Downloads klasörüne kaydedildi.`
       };
+    },
+    getDesktopIconState() {
+      const store = loadIconStore();
+      return {
+        ok: true,
+        autoRestore: store.autoRestore !== false,
+        layouts: Object.entries(store.layouts || {}).map(([resolution, v]) => ({
+          resolution,
+          count: v?.count || 0,
+          savedAt: v?.savedAt || 0
+        }))
+      };
+    },
+    setDesktopIconAutoRestore(enabled) {
+      const store = loadIconStore();
+      store.autoRestore = Boolean(enabled);
+      saveIconStore(store);
+      return this.getDesktopIconState();
+    },
+    async saveDesktopIcons() {
+      fs.mkdirSync(iconPublicDir, { recursive: true });
+      const outPath = path.join(iconPublicDir, 'icons-save-out.json');
+      const errPath = path.join(iconPublicDir, 'icons-save-err.txt');
+      try { fs.unlinkSync(errPath); } catch {}
+      const beforeMtime = fs.existsSync(outPath) ? fs.statSync(outPath).mtimeMs : 0;
+
+      const savePs = `
+$ErrorActionPreference = 'Stop'
+try {
+Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public class DesktopIconReader {
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int nIndex);
+  [DllImport("user32.dll")] static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+  [DllImport("user32.dll")] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr childAfter, string cls, string title);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+  delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+  [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr hObject);
+  [DllImport("kernel32.dll")] static extern IntPtr VirtualAllocEx(IntPtr hProcess, IntPtr lpAddress, uint dwSize, uint flAllocationType, uint flProtect);
+  [DllImport("kernel32.dll")] static extern bool VirtualFreeEx(IntPtr hProcess, IntPtr lpAddress, uint dwSize, uint dwFreeType);
+  [DllImport("kernel32.dll")] static extern bool ReadProcessMemory(IntPtr hProcess, IntPtr lpBaseAddress, byte[] lpBuffer, uint nSize, out IntPtr lpNumberOfBytesRead);
+  [DllImport("kernel32.dll")] static extern bool WriteProcessMemory(IntPtr hProcess, IntPtr lpBaseAddress, byte[] lpBuffer, uint nSize, out IntPtr lpNumberOfBytesWritten);
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct LVITEMW {
+    public uint mask;
+    public int iItem;
+    public int iSubItem;
+    public uint state;
+    public uint stateMask;
+    public IntPtr pszText;
+    public int cchTextMax;
+    public int iImage;
+    public IntPtr lParam;
+  }
+
+  static IntPtr FindDesktopListView() {
+    IntPtr progman = FindWindow("Progman", null);
+    IntPtr defView = progman != IntPtr.Zero ? FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null) : IntPtr.Zero;
+    if (defView == IntPtr.Zero) {
+      EnumWindows((hWnd, lParam) => {
+        IntPtr dv = FindWindowEx(hWnd, IntPtr.Zero, "SHELLDLL_DefView", null);
+        if (dv != IntPtr.Zero) { defView = dv; return false; }
+        return true;
+      }, IntPtr.Zero);
+    }
+    return defView != IntPtr.Zero ? FindWindowEx(defView, IntPtr.Zero, "SysListView32", "FolderView") : IntPtr.Zero;
+  }
+
+  public static Dictionary<string, object> Capture() {
+    SetProcessDPIAware();
+    int w = GetSystemMetrics(0);
+    int h = GetSystemMetrics(1);
+    IntPtr lv = FindDesktopListView();
+    if (lv == IntPtr.Zero) throw new Exception("Masaüstü simge listesi bulunamadı.");
+    uint pid;
+    GetWindowThreadProcessId(lv, out pid);
+    IntPtr proc = OpenProcess(0x0038, false, pid);
+    if (proc == IntPtr.Zero) throw new Exception("Explorer erişimi reddedildi.");
+    IntPtr remoteMem = VirtualAllocEx(proc, IntPtr.Zero, 4096, 0x3000, 0x04);
+    try {
+      int count = (int)SendMessage(lv, 0x1004, IntPtr.Zero, IntPtr.Zero);
+      var items = new Dictionary<string, Dictionary<string, int>>();
+      int lvSize = Marshal.SizeOf(typeof(LVITEMW));
+      IntPtr textPtr = new IntPtr(remoteMem.ToInt64() + 256);
+      byte[] ptBuf = new byte[8];
+      byte[] txtBuf = new byte[520];
+      for (int i = 0; i < count; i++) {
+        SendMessage(lv, 0x1010, (IntPtr)i, remoteMem);
+        IntPtr br;
+        ReadProcessMemory(proc, remoteMem, ptBuf, 8, out br);
+        int ix = BitConverter.ToInt32(ptBuf, 0);
+        int iy = BitConverter.ToInt32(ptBuf, 4);
+
+        var lvi = new LVITEMW();
+        lvi.mask = 1;
+        lvi.iItem = i;
+        lvi.iSubItem = 0;
+        lvi.pszText = textPtr;
+        lvi.cchTextMax = 260;
+        byte[] lviBytes = new byte[lvSize];
+        IntPtr localPtr = Marshal.AllocHGlobal(lvSize);
+        Marshal.StructureToPtr(lvi, localPtr, false);
+        Marshal.Copy(localPtr, lviBytes, 0, lvSize);
+        Marshal.FreeHGlobal(localPtr);
+
+        IntPtr bw;
+        WriteProcessMemory(proc, remoteMem, lviBytes, (uint)lvSize, out bw);
+        int len = (int)SendMessage(lv, 0x1073, (IntPtr)i, remoteMem);
+        if (len > 0) {
+          ReadProcessMemory(proc, textPtr, txtBuf, (uint)Math.Min(518, len * 2), out br);
+          string name = Encoding.Unicode.GetString(txtBuf, 0, Math.Min(518, len * 2)).TrimEnd('\\0');
+          if (!string.IsNullOrEmpty(name)) {
+            items[name] = new Dictionary<string, int> { { "x", ix }, { "y", iy } };
+          }
+        }
+      }
+      return new Dictionary<string, object> {
+        { "ok", true },
+        { "resolution", w + "x" + h },
+        { "count", items.Count },
+        { "items", items }
+      };
+    } finally {
+      VirtualFreeEx(proc, remoteMem, 0, 0x8000);
+      CloseHandle(proc);
+    }
+  }
+}
+"@
+$res = [DesktopIconReader]::Capture()
+$res | ConvertTo-Json -Depth 4 -Compress | Set-Content -Path '${outPath.replace(/'/g, "''")}' -Encoding UTF8
+} catch {
+  $_.Exception.Message | Set-Content -Path '${errPath.replace(/'/g, "''")}' -Encoding UTF8
+}
+`;
+      await runInteractivePs('CloudRigIconsSave', savePs, 8000);
+      const deadline = Date.now() + 6000;
+      while (Date.now() < deadline) {
+        if (fs.existsSync(errPath)) {
+          const msg = fs.readFileSync(errPath, 'utf8').trim();
+          if (msg) throw new Error(msg);
+        }
+        if (fs.existsSync(outPath)) {
+          const st = fs.statSync(outPath);
+          if (st.mtimeMs > beforeMtime && st.size > 10) {
+            const parsed = JSON.parse(fs.readFileSync(outPath, 'utf8').replace(/^\uFEFF/, ''));
+            const store = loadIconStore();
+            store.layouts[parsed.resolution] = {
+              savedAt: Date.now(),
+              count: parsed.count || 0,
+              items: parsed.items || {}
+            };
+            saveIconStore(store);
+            return {
+              ok: true,
+              resolution: parsed.resolution,
+              count: parsed.count || 0,
+              message: `${parsed.resolution} için ${parsed.count || 0} masaüstü simgesi kaydedildi.`
+            };
+          }
+        }
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      throw new Error('Masaüstü simge konumu okunamadı (zaman aşımı).');
+    },
+    async restoreDesktopIcons({ silentIfMissing = false } = {}) {
+      const store = loadIconStore();
+      if (!store.layouts || Object.keys(store.layouts).length === 0) {
+        if (silentIfMissing) return { ok: true, skipped: true, restoredCount: 0 };
+        throw new Error('Henüz kaydedilmiş bir masaüstü simge düzeni yok.');
+      }
+      fs.mkdirSync(iconPublicDir, { recursive: true });
+      const outPath = path.join(iconPublicDir, 'icons-restore-out.json');
+      const errPath = path.join(iconPublicDir, 'icons-restore-err.txt');
+      try { fs.unlinkSync(errPath); } catch {}
+      const beforeMtime = fs.existsSync(outPath) ? fs.statSync(outPath).mtimeMs : 0;
+
+      const restorePs = `
+$ErrorActionPreference = 'Stop'
+try {
+Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public class DesktopIconRestorer {
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int nIndex);
+  [DllImport("user32.dll")] static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+  [DllImport("user32.dll")] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr childAfter, string cls, string title);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+  delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+  [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr hObject);
+  [DllImport("kernel32.dll")] static extern IntPtr VirtualAllocEx(IntPtr hProcess, IntPtr lpAddress, uint dwSize, uint flAllocationType, uint flProtect);
+  [DllImport("kernel32.dll")] static extern bool VirtualFreeEx(IntPtr hProcess, IntPtr lpAddress, uint dwSize, uint dwFreeType);
+  [DllImport("kernel32.dll")] static extern bool ReadProcessMemory(IntPtr hProcess, IntPtr lpBaseAddress, byte[] lpBuffer, uint nSize, out IntPtr lpNumberOfBytesRead);
+  [DllImport("kernel32.dll")] static extern bool WriteProcessMemory(IntPtr hProcess, IntPtr lpBaseAddress, byte[] lpBuffer, uint nSize, out IntPtr lpNumberOfBytesWritten);
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct LVITEMW {
+    public uint mask;
+    public int iItem;
+    public int iSubItem;
+    public uint state;
+    public uint stateMask;
+    public IntPtr pszText;
+    public int cchTextMax;
+    public int iImage;
+    public IntPtr lParam;
+  }
+
+  static IntPtr FindDesktopListView() {
+    IntPtr progman = FindWindow("Progman", null);
+    IntPtr defView = progman != IntPtr.Zero ? FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null) : IntPtr.Zero;
+    if (defView == IntPtr.Zero) {
+      EnumWindows((hWnd, lParam) => {
+        IntPtr dv = FindWindowEx(hWnd, IntPtr.Zero, "SHELLDLL_DefView", null);
+        if (dv != IntPtr.Zero) { defView = dv; return false; }
+        return true;
+      }, IntPtr.Zero);
+    }
+    return defView != IntPtr.Zero ? FindWindowEx(defView, IntPtr.Zero, "SysListView32", "FolderView") : IntPtr.Zero;
+  }
+
+  public static string GetResolution() {
+    SetProcessDPIAware();
+    return GetSystemMetrics(0) + "x" + GetSystemMetrics(1);
+  }
+
+  public static int Restore(Dictionary<string, int[]> targetCoords) {
+    SetProcessDPIAware();
+    IntPtr lv = FindDesktopListView();
+    if (lv == IntPtr.Zero) throw new Exception("Masaüstü simge listesi bulunamadı.");
+    uint pid;
+    GetWindowThreadProcessId(lv, out pid);
+    IntPtr proc = OpenProcess(0x0038, false, pid);
+    if (proc == IntPtr.Zero) throw new Exception("Explorer erişimi reddedildi.");
+    IntPtr remoteMem = VirtualAllocEx(proc, IntPtr.Zero, 4096, 0x3000, 0x04);
+    int restored = 0;
+    try {
+      int count = (int)SendMessage(lv, 0x1004, IntPtr.Zero, IntPtr.Zero);
+      int lvSize = Marshal.SizeOf(typeof(LVITEMW));
+      IntPtr textPtr = new IntPtr(remoteMem.ToInt64() + 256);
+      byte[] txtBuf = new byte[520];
+      for (int i = 0; i < count; i++) {
+        var lvi = new LVITEMW();
+        lvi.mask = 1;
+        lvi.iItem = i;
+        lvi.iSubItem = 0;
+        lvi.pszText = textPtr;
+        lvi.cchTextMax = 260;
+        byte[] lviBytes = new byte[lvSize];
+        IntPtr localPtr = Marshal.AllocHGlobal(lvSize);
+        Marshal.StructureToPtr(lvi, localPtr, false);
+        Marshal.Copy(localPtr, lviBytes, 0, lvSize);
+        Marshal.FreeHGlobal(localPtr);
+
+        IntPtr bw;
+        WriteProcessMemory(proc, remoteMem, lviBytes, (uint)lvSize, out bw);
+        int len = (int)SendMessage(lv, 0x1073, (IntPtr)i, remoteMem);
+        if (len > 0) {
+          IntPtr br;
+          ReadProcessMemory(proc, textPtr, txtBuf, (uint)Math.Min(518, len * 2), out br);
+          string name = Encoding.Unicode.GetString(txtBuf, 0, Math.Min(518, len * 2)).TrimEnd('\\0');
+          if (!string.IsNullOrEmpty(name) && targetCoords.ContainsKey(name)) {
+            int[] xy = targetCoords[name];
+            IntPtr lparam = (IntPtr)((xy[1] << 16) | (xy[0] & 0xFFFF));
+            SendMessage(lv, 0x100F, (IntPtr)i, lparam);
+            restored++;
+          }
+        }
+      }
+      return restored;
+    } finally {
+      VirtualFreeEx(proc, remoteMem, 0, 0x8000);
+      CloseHandle(proc);
+    }
+  }
+}
+"@
+$resStr = [DesktopIconRestorer]::GetResolution()
+$store = Get-Content -Path '${iconStorePath.replace(/'/g, "''")}' -Raw -Encoding UTF8 | ConvertFrom-Json
+$layoutProp = $store.layouts.PSObject.Properties[$resStr]
+if ($null -eq $layoutProp) {
+  [PSCustomObject]@{ ok = $false; missing = $true; resolution = $resStr } | ConvertTo-Json -Compress | Set-Content -Path '${outPath.replace(/'/g, "''")}' -Encoding UTF8
+} else {
+  $dict = New-Object 'System.Collections.Generic.Dictionary[string,int[]]'
+  foreach ($p in $layoutProp.Value.items.PSObject.Properties) {
+    $dict[$p.Name] = @([int]$p.Value.x, [int]$p.Value.y)
+  }
+  $cnt = [DesktopIconRestorer]::Restore($dict)
+  [PSCustomObject]@{ ok = $true; resolution = $resStr; restoredCount = $cnt } | ConvertTo-Json -Compress | Set-Content -Path '${outPath.replace(/'/g, "''")}' -Encoding UTF8
+}
+} catch {
+  $_.Exception.Message | Set-Content -Path '${errPath.replace(/'/g, "''")}' -Encoding UTF8
+}
+`;
+      await runInteractivePs('CloudRigIconsRestore', restorePs, 8000);
+      const deadline = Date.now() + 6000;
+      while (Date.now() < deadline) {
+        if (fs.existsSync(errPath)) {
+          const msg = fs.readFileSync(errPath, 'utf8').trim();
+          if (msg) throw new Error(msg);
+        }
+        if (fs.existsSync(outPath)) {
+          const st = fs.statSync(outPath);
+          if (st.mtimeMs > beforeMtime && st.size > 10) {
+            const parsed = JSON.parse(fs.readFileSync(outPath, 'utf8').replace(/^\uFEFF/, ''));
+            if (parsed.missing) {
+              if (silentIfMissing) return { ok: true, skipped: true, resolution: parsed.resolution, restoredCount: 0 };
+              throw new Error(`${parsed.resolution} çözünürlüğü için henüz kayıtlı düzen yok.`);
+            }
+            return {
+              ok: true,
+              resolution: parsed.resolution,
+              restoredCount: parsed.restoredCount || 0,
+              message: `${parsed.resolution} simge düzeni geri yüklendi (${parsed.restoredCount || 0} simge).`
+            };
+          }
+        }
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      throw new Error('Masaüstü simge düzeni geri yüklenemedi (zaman aşımı).');
     },
     close() {
       fpsMonitor.stop();

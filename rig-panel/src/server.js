@@ -179,6 +179,8 @@ export async function createApp(options = {}) {
   });
 
   const sseClients = new Set();
+  let prevStreamActive = null;
+  let iconRestoreTimer = null;
 
   function buildFullState(snapshot, history) {
     return {
@@ -202,6 +204,30 @@ export async function createApp(options = {}) {
     } catch (err) {
       watchdog.addLog('error', `Watchdog değerlendirme hatası: ${err.message}`);
     }
+
+    const curStreamActive = Boolean(snapshot?.stream?.activeSession);
+    if (prevStreamActive !== null && curStreamActive !== prevStreamActive) {
+      clearTimeout(iconRestoreTimer);
+      try {
+        const iconSt = platform.getDesktopIconState?.();
+        if (iconSt?.autoRestore && Array.isArray(iconSt.layouts) && iconSt.layouts.length > 0) {
+          iconRestoreTimer = setTimeout(async () => {
+            try {
+              const r = await platform.restoreDesktopIcons?.({ silentIfMissing: true });
+              if (r?.restoredCount > 0) {
+                watchdog.addLog('info', r.message);
+              }
+            } catch {
+              // ignore silent auto-restore errors
+            }
+          }, 4500);
+          iconRestoreTimer.unref?.();
+        }
+      } catch {
+        // ignore
+      }
+    }
+    prevStreamActive = curStreamActive;
 
     if (sseClients.size === 0) return;
     const payload = `event: telemetry\ndata: ${JSON.stringify(buildFullState(snapshot, history))}\n\n`;
@@ -506,6 +532,29 @@ export async function createApp(options = {}) {
           return sendJson(res, 200, result);
         }
 
+        if (method === 'GET' && pathname === '/api/desktop/icons') {
+          return sendJson(res, 200, platform.getDesktopIconState());
+        }
+
+        if (method === 'POST' && pathname === '/api/desktop/icons/save') {
+          const result = await platform.saveDesktopIcons();
+          watchdog.addLog('info', result.message);
+          return sendJson(res, 200, result);
+        }
+
+        if (method === 'POST' && pathname === '/api/desktop/icons/restore') {
+          const result = await platform.restoreDesktopIcons();
+          watchdog.addLog('info', result.message);
+          return sendJson(res, 200, result);
+        }
+
+        if (method === 'POST' && pathname === '/api/desktop/icons/auto') {
+          const body = await readJsonBody(req);
+          const result = platform.setDesktopIconAutoRestore(Boolean(body?.enabled));
+          watchdog.addLog('info', `Çözünürlükte otomatik simge düzeltme ${result.autoRestore ? 'açıldı' : 'kapatıldı'}.`);
+          return sendJson(res, 200, result);
+        }
+
         if (method === 'POST' && pathname === '/api/system/recover') {
           const body = await readJsonBody(req);
           const result = await platform.emergencyRecover(body?.kind);
@@ -734,6 +783,7 @@ export async function createApp(options = {}) {
 
   async function close() {
     clearInterval(keepAliveTimer);
+    clearTimeout(iconRestoreTimer);
     stats.flush(true);
     telemetry.stop();
     platform.close?.();
